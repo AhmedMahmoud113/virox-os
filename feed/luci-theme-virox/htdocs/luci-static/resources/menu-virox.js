@@ -13,6 +13,26 @@
 'require ui';
 
 const SIMPLE = [ 'home', 'devices', 'map', 'usage', 'control', 'internet', 'wifi', 'wake', 'settings', 'me' ];
+// owner 2026-11-29 (docs: sitemap-proposed.md): the map is a part of Devices and the computers a
+// part of Settings; their pages stay, reached from those parts, not from the top of the menu
+const NOT_TOP = [ 'map', 'wake' ];
+// the parts of our pages, opened in the menu like the "Advanced settings" categories (owner
+// 2026-11-29: "their look, the mouse and the speed are better"): [ page, #part or '', title ]
+const PARTS = {
+	devices: [ [ 'devices', '', 'Devices' ], [ 'devices', 'people', 'People' ], [ 'map', '', 'Network map' ] ],
+	control: [ [ 'control', 'times', 'Times' ], [ 'control', 'limits', 'Limits' ], [ 'control', 'sites', 'Sites and kids' ], [ 'control', 'newdev', 'New devices' ] ],
+	internet: [ [ 'internet', 'lines', 'Lines and packages' ], [ 'internet', 'ping', 'Quality and ping' ],
+	            [ 'internet', 'wifiwan', 'Internet from Wi-Fi' ], [ 'internet', 'vpn', 'VPN' ], [ 'internet', 'ports', 'Open ports' ] ],
+	wifi: [ [ 'wifi', 'wifi', 'Wi-Fi' ], [ 'wifi', 'guest', 'Guest network' ], [ 'wifi', 'aps', 'Access points' ], [ 'wifi', 'identity', 'Personal passwords' ],
+	        [ 'wifi', 'schedule', 'Wi-Fi and lights times' ] ],
+	usage: [ [ 'usage', 'devices', 'By device' ], [ 'usage', 'people', 'By person' ], [ 'usage', 'lines', 'By line' ] ],
+	settings: [ [ 'settings', 'family', 'Family logins' ], [ 'wake', '', 'Computers' ], [ 'settings', 'update', 'Update' ], [ 'settings', 'restart', 'Scheduled restart' ], [ 'settings', 'backup', 'Help and backup' ],
+	            [ 'settings', 'display', 'Display and language' ], [ 'settings', 'router', 'Router and sign-out' ] ]
+};
+// parts an access point has not (its internet comes from the main router)
+const ROUTER_ONLY = { 'internet#wifiwan': 1, 'internet#vpn': 1, 'internet#ports': 1 };
+// the page a menu item belongs to (the map is Devices, the computers Settings)
+const OWNER = { map: 'devices', wake: 'settings' };
 // menu icons (icon/<name>.svg, shown as a CSS mask) for our pages
 const ICON = { home: 'home', devices: 'monitor', map: 'network', usage: 'statistics', control: 'control', internet: 'transfer', wifi: 'wifi', wake: 'power', settings: 'system',
                me: 'user', logout: 'logout' };
@@ -475,14 +495,40 @@ return baseclass.extend({
 	renderViroxMenu: function (tree, url) {
 		var children = ui.menu.getChildren(tree);
 		var here = L.env.dispatchpath[1] || 'home';
+		var top = OWNER[here] || here;
 		var nav = E('ul', { 'class': 'nav', 'aria-label': _('Main menu') });
 		// "My devices" is the family-login page: an admin (who has Home) does not get it
 		var admin = children.some(function (c) { return c.name == 'home'; });
-		children.filter(function (c) { return SIMPLE.indexOf(c.name) >= 0 && !(admin && c.name == 'me'); }).forEach(L.bind(function (child) {
-			var on = (here == child.name);
-			nav.appendChild(E('li', { 'class': on ? 'active' : '' }, [
-				E('a', { 'class': 'food' + (on ? ' active' : ''), 'href': L.url(url, child.name), 'aria-current': on ? 'page' : null },
-					[ this.renderMenuIcon(child.name), E('span', {}, [ title(child) ]) ]) ]));
+		var exists = {};
+		children.forEach(function (c) { exists[c.name] = true; });
+		var hash = (location.hash || '').replace(/^#/, '');
+		children.filter(function (c) { return SIMPLE.indexOf(c.name) >= 0 && NOT_TOP.indexOf(c.name) < 0 && !(admin && c.name == 'me'); }).forEach(L.bind(function (child) {
+			var on = (top == child.name);
+			var onAP = document.body.dataset.vxMode == 'ap';
+			var parts = (PARTS[child.name] || []).filter(function (p) { return exists[p[0]] && !(onAP && ROUTER_ONLY[p[0] + '#' + p[1]]); });
+			if (!parts.length) {
+				nav.appendChild(E('li', { 'class': on ? 'active' : '' }, [
+					E('a', { 'class': 'food vx-own' + (on ? ' active' : ''), 'href': L.url(url, child.name), 'aria-current': on ? 'page' : null, 'data-page': child.name },
+						[ this.renderMenuIcon(child.name), E('span', {}, [ title(child) ]) ]) ]));
+				return;
+			}
+			// a page with parts opens like an "Advanced settings" category: the parts slide out below
+			var sub = E('ul', { 'class': 'slide-menu' + (on ? ' active' : ''), 'style': on ? 'display:block' : null });
+			parts.forEach(function (p, i) {
+				var cur = on && here == p[0] && (p[1] == hash || (!hash && i == 0) || (!p[1] && here != child.name));
+				sub.appendChild(E('li', { 'class': cur ? 'active' : '' }, [
+					E('a', { 'href': L.url(url, p[0]) + (p[1] ? '#' + p[1] : ''), 'aria-current': cur ? 'page' : null,
+						// a part of the page that is open: the page shows it at once (no new load)
+						'click': function (ev) {
+							sub.querySelectorAll('li').forEach(function (li) { li.classList.remove('active'); });
+							ev.currentTarget.parentNode.classList.add('active');
+						} }, [ _(p[2], 'Virox menu') != p[2] ? _(p[2], 'Virox menu') : _(p[2]) ]) ]));
+			});
+			nav.appendChild(E('li', { 'class': 'slide' + (on ? ' active' : '') }, [
+				E('a', { 'class': 'menu vx-own' + (on ? ' active' : ''), 'href': L.url(url, child.name), 'data-page': child.name,
+					'click': ui.createHandlerFn(this, 'handleMenuExpand') },
+					[ this.renderMenuIcon(child.name), E('span', {}, [ title(child) ]) ]),
+				sub ]));
 		}, this));
 		var rest = children.filter(function (c) { return SIMPLE.indexOf(c.name) < 0 && c.name != 'logout' && c.name != 'setup'; });
 		if (rest.length)

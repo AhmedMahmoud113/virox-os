@@ -31,22 +31,22 @@ return view.extend({
 			ask('iws', () => hn.api.people(), { people: [] }),
 			ask('iw', () => hn.api.devices(), { devices: [] }),
 			ask('ws', () => hn.api.updateStatus(), null),
-			ask('s', () => hn.api.backupList(), null),
-			ask('s', () => hn.api.provisionInfo(), null),
+			Promise.resolve(undefined), // backup list: with its part (need)
+			Promise.resolve(undefined), // provision info (0.7 s): with its part (need)
 			ask('s', () => hn.api.theme(), null),
 			ask('iw', () => hn.api.lines(), null),
 			ask('w', () => hn.api.wifikeys(), null),
 			ask('w', () => hn.api.guest(), null),
 			ask('iws', () => hn.api.aps(), null),
-			ask('i', () => hn.api.vpn(), null),
-			ask('w', () => hn.api.apUpdateStatus(), null),
-			ask('i', () => hn.api.ports(), null),
-			ask('w', () => hn.api.schedule(), null),
+			Promise.resolve(undefined), // VPN status (0.4 s): with its tab (need)
+			ask('ws', () => hn.api.apUpdateStatus(), null),
+			Promise.resolve(undefined), // open ports: with its tab (need)
+			ask('ws', () => hn.api.schedule(), null),
 			ask('s', () => hn.api.usb(), null),
 			ask('w', () => hn.api.wifiCards(), null),
 			ask('s', () => hn.api.addresses(), null),
-			ask('i', () => hn.api.quality(30), null),
-			ask('i', () => hn.api.wifiWanStatus(), null)
+			Promise.resolve(undefined), // line quality: with its tab (need)
+			Promise.resolve(undefined) // internet from Wi-Fi: with its tab (need)
 		]).catch(() => null);
 	},
 
@@ -82,6 +82,61 @@ return view.extend({
 				else end(hn.errorText(r && r.error));
 			}).catch(() => end(_('The router did not answer.')));
 		} }, [ _('Measure and adjust') ]);
+	},
+
+	// the telephone line as the line's modem sees it (homenet/modem, read every 10 minutes with the
+	// modem's own login): sync speed, noise margin, attenuation, errors, resyncs (owner 2026-11-29)
+	modemPart(l, id, done) {
+		const m = l.modem || {};
+		const user = E('input', { 'type': 'text', 'dir': 'ltr', 'maxlength': '64', 'autocomplete': 'off', 'value': 'admin', 'aria-label': _('Modem user name') });
+		const pass = E('input', { 'type': 'password', 'dir': 'ltr', 'maxlength': '128', 'autocomplete': 'new-password', 'aria-label': _('Modem password') });
+		const out = E('p', { 'class': 'vx-hint', 'role': 'status' });
+		const form = E('details', { 'class': 'vx-fold' }, [
+			E('summary', {}, [ m.login ? _('Modem login') : _('Read the line from the modem') ]),
+			E('p', { 'class': 'vx-hint' }, [ _('The login of the modem itself (its sticker or the internet company). The router keeps it, reads the telephone line every 10 minutes and signs out at once. The modem allows one signed-in person: if you are on its page at that second, it signs you out.') ]),
+			hn.row(_('Modem user name'), '', user), hn.row(_('Modem password'), '', pass),
+			E('div', { 'class': 'vx-actions' }, [
+				E('button', { 'class': 'btn cbi-button-positive', 'click': ev => {
+					ev.target.disabled = true; out.textContent = _('Signing in to the modem…');
+					hn.api.modemLogin(id, user.value.trim(), pass.value).then(r => {
+						ev.target.disabled = false; pass.value = '';
+						if (r && r.result) { out.textContent = _('Saved. The line was read.'); done(r); }
+						else out.replaceChildren(hn.errorText(r && r.error));
+					}).catch(() => { ev.target.disabled = false; out.textContent = _('The router did not answer.'); });
+				} }, [ _('Save') ]),
+				m.login ? E('button', { 'class': 'btn cbi-button-negative', 'click': () => hn.act(hn.api.modemForget(id), _('Removed.')).then(done) }, [ _('Remove the login') ]) : ''
+			]),
+			out
+		]);
+		if (!m.login || !m.time)
+			return E('div', { 'class': 'vx-modem' }, [
+				m.login && m.state && m.state != 'ok' && m.state != 'none' ? E('p', { 'class': 'vx-warn-text' }, [ hn.errorText('modem_' + m.state) ]) : '', form ]);
+		const snr = Math.min(m.snr_down ?? 99, m.snr_up ?? 99);
+		const level = snr >= 10 ? [ 'ok', _('Good') ] : (snr >= 6 ? [ 'warn', _('Fair') ] : [ 'bad', _('Weak', 'Virox') ]);
+		const kb = v => v == null ? '—' : fmt.speed(v);
+		const db = v => v == null ? '—' : fmt.ltr(v.toFixed(1) + ' dB');
+		const ago = s => s == null ? '—' : (s >= 86400 ? fmt.sentence(_('%s days'), [ fmt.ltr(String(Math.floor(s / 86400))) ]) : fmt.minutes(Math.round(s / 60)));
+		return E('details', { 'class': 'vx-fold vx-modem' }, [
+			E('summary', {}, [ _('Telephone line'), ' ', hn.badge(m.status == 'Up' ? level[0] : 'bad', m.status == 'Up' ? level[1] : _('Line down')) ]),
+			hn.row(_('Sync speed'), _('What the modem and the exchange agreed on; the real speed is a little lower.'), fmt.sentence(_('Download %s, upload %s'), [ kb(m.down_kbit), kb(m.up_kbit) ])),
+			hn.row(_('Most the line can take'), '', fmt.sentence(_('Download %s, upload %s'), [ kb(m.down_max_kbit), kb(m.up_max_kbit) ])),
+			hn.row(_('Noise margin'), _('Room against noise. 10 dB or more is good; under 6 dB the line drops or loses data.'), fmt.sentence(_('Download %s, upload %s'), [ db(m.snr_down), db(m.snr_up) ])),
+			hn.row(_('Attenuation'), _('How much the signal weakens on the way: higher = longer or worse cable.'), fmt.sentence(_('Download %s, upload %s'), [ db(m.attn_down), db(m.attn_up) ])),
+			hn.row(_('Errors since the last sync'), _('CRC errors are data that arrived broken and was sent again. Thousands in a few hours mean noise on the line (cable, splitter, a phone without a filter).'),
+				fmt.sentence(_('Download %s, upload %s'), [ fmt.ltr(String(m.crc_down ?? '—')), fmt.ltr(String(m.crc_up ?? '—')) ])),
+			hn.row(_('Connected for'), '', ago(m.up_seconds)),
+			m.retrains != null ? hn.row(_('Resyncs'), _('How many times the line dropped and came back since the modem started.'), fmt.ltr(String(m.retrains))) : '',
+			hn.row(_('Read'), '', [ fmt.time(m.time), ' ', E('button', { 'class': 'btn cbi-button small', 'click': ev => {
+				ev.target.disabled = true;
+				hn.api.modemRead(id).then(r => { if (r && r.result) done(r); else { ev.target.disabled = false; hn.notify(hn.errorText(r && r.error), 'warning'); } })
+					.catch(() => { ev.target.disabled = false; hn.notify(_('The router did not answer.'), 'danger'); });
+			} }, [ _('Read now') ]) ]),
+			hn.row(_('Restart the modem'), _('Like switching it off and on: the line syncs again. The internet on this line stops for about 3 to 5 minutes; its devices move to the other line meanwhile.'),
+				E('button', { 'class': 'btn cbi-button-negative', 'click': () => hn.askConfirm(_('Restart this modem?'), _('The internet on this line stops for about 3 to 5 minutes.'), _('Restart'))
+					.then(y => y && hn.act(hn.api.modemRestart(id), _('The modem is restarting. It is back in a few minutes.'))) }, [ _('Restart') ])),
+			m.state && m.state != 'ok' ? E('p', { 'class': 'vx-warn-text' }, [ hn.errorText('modem_' + m.state) ]) : '',
+			form
+		]);
 	},
 
 	// low ping: always on (R7, cake with priority classes on every line); measuring is a button
@@ -152,8 +207,9 @@ return view.extend({
 				hn.row(_('Priority for games and calls'), lines.some(l => l.shaping) ? _('On: games and calls go first.') : _('Not on yet: press "Measure and adjust" below.'),
 					lines.some(l => l.shaping) ? hn.badge('ok', _('On', 'Virox')) : hn.badge('warn', _('Not on yet'))),
 				...lines.map(l => hn.row(fmt.sentence(_('Speed of %s'), [ fmt.name(hn.lineName(l)) ]),
-					_('The router keeps the line a little below its speed, so a download or an upload cannot fill it. Measuring uses about 60 MB of the package.'),
-					[ E('span', { 'class': 'vx-hint' }, [ l.shaping && l.measured ? fmt.sentence(_('Download %s, upload %s'), [ fmt.speed(l.down_kbit), fmt.speed(l.up_kbit) ]) : _('Not measured'),
+					// since 2026-11-29 the upload follows the line by itself and the download is not held
+					_('The upload follows the line by itself and stays just under what it carries, so an upload cannot fill it and games and calls keep a low ping. The download is not held back. Measuring gives the starting figure and uses about 60 MB of the package.'),
+					[ E('span', { 'class': 'vx-hint' }, [ l.shaping && l.measured ? fmt.sentence(_('Upload now: %s'), [ fmt.speed(l.up_now_kbit || l.up_kbit) ]) : _('Not measured'),
 						l.measured_at ? E('br') : '', l.measured_at ? fmt.sentence(_('Last measured %s.'), [ new Date(l.measured_at * 1000).toLocaleDateString() ]) : '' ]), this.tuneBtn(l.id, out) ])),
 				out
 			]),
@@ -311,6 +367,7 @@ return view.extend({
 			return hn.section(E('span', { 'class': 'vx-line-title' }, [ E('span', { 'class': 'vx-dot', 'style': 'background:' + (l.colour || COLOURS[id - 1]) }), fmt.name(hn.lineName(l)) ]), '', [
 				hn.row(_('State'), '', hn.badge(l.up ? (l.used_up ? 'bad' : 'ok') : 'bad', !l.up ? _('Line down') : (l.used_up ? _('Package used up') : _('Working')))),
 				hn.row(_('Today'), '', fmt.bytes(l.today_mb * fmt.MB)),
+				this.modemPart(l, id, done),
 				l.package_mb ? hn.row(_('Package'), fc ? fmt.sentence(_('At this rate it ends on %s'), [ fmt.date(Math.round(fc / 1000)) ]) : '', [
 					E('div', { 'class': 'vx-line-pkg' }, [ fmt.usedOf(used, pkg),
 						E('div', { 'class': 'vx-meter' }, [ E('div', { 'class': 'vx-meter-fill' + (pct >= 100 ? ' full' : (pct >= 95 ? ' warn' : '')), 'style': 'inline-size:%d%%'.format(pct) }) ]) ]) ])
@@ -335,11 +392,27 @@ return view.extend({
 							out.replaceChildren(r && r.result ? fmt.sentence(_('Download speed now: %s'), [ fmt.speed(r.down_kbit) ]) : hn.errorText(r && r.error));
 						}).catch(() => { ev.target.disabled = false; out.textContent = _('The router did not answer.'); });
 					} }, [ _('Measure') ])),
+					hn.row(_('Reconnect'), _('Drops this line for a few seconds and connects it again, without restarting the router. Devices on it wait a moment.'), E('button', { 'class': 'btn cbi-button', 'click': () =>
+						hn.askConfirm(_('Reconnect this line?'), _('The internet on this line stops for a few seconds.'), _('Reconnect'))
+							.then(y => y && hn.act(hn.api.lineReconnect(id), _('Reconnecting… it is back in a few seconds.')).then(() => hn.refresh(12000))) }, [ _('Reconnect') ])),
+					hn.row(_('Modem page'), _('Opens the settings page of this line\'s modem, also when the browser refuses its old security. You log in there with the modem\'s own password; it stays open 30 minutes.'), E('button', { 'class': 'btn cbi-button', 'click': () => {
+						// the tab opens now (a tab opened after the answer is blocked as a popup)
+						const w = window.open('', '_blank');
+						out.textContent = _('Opening the modem page…');
+						hn.api.lineModem(id).then(r => {
+							if (r && r.result) {
+								const url = r.url || 'http://%s:%d/'.format(window.location.hostname, r.port);
+								if (w) w.location.href = url; else window.open(url, '_blank');
+								out.replaceChildren(fmt.sentence(_('The modem page is open in a new tab: %s'), [ url ]));
+							}
+							else { if (w) w.close(); out.replaceChildren(hn.errorText(r && r.error)); }
+						}).catch(() => { if (w) w.close(); out.textContent = _('The router did not answer.'); });
+					} }, [ _('Open the page') ])),
 					hn.row(_('Package renewed early'), _('The usage of this line starts again from zero.'), E('button', { 'class': 'btn cbi-button', 'click': () =>
 						hn.askConfirm(_('Start a new package cycle from today?'), _('The usage of this line starts again from zero.'), _('Renewed'))
 							.then(y => y && hn.act(hn.api.lineRenewed(id), _('Saved.')).then(done)) }, [ _('Renewed today') ])),
-					l.package_mb ? hn.row(_('Remaining at the company (GB)'), _('Copy the figure the company shows; the router continues from it.'), [ rem,
-						E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.lineCalibrate(id, hn.mbFromGb(rem.value) || 0), _('Saved.')).then(done) }, [ _('Save') ]) ]) : '',
+					// the correction with the company figure is on the Usage page (sitemap-proposed.md)
+					l.package_mb ? hn.row(_('Remaining at the company (GB)'), '', E('a', { 'href': L.url('admin/usage') }, [ _('Correct it on the Usage page') ])) : '',
 					out
 				])
 			], null, { 'class': 'vx-card vx-sec vx-line' });
@@ -533,11 +606,13 @@ return view.extend({
 	},
 
 	// BUILD-PLAN 15.9 item 2: a QR code for every network of the house, and its printed card
-	qrCard(cards) {
-		const nets = (cards && cards.networks) || [];
+	qrCard(cards, guest) {
+		// guest: only the guest network (its tab); otherwise the house networks (the Wi-Fi tab)
+		const nets = ((cards && cards.networks) || []).filter(n => guest ? n.kind == 'guest' : n.kind != 'guest');
+		if (guest && !nets.length) return '';
 		const title = n => n.kind == 'guest' ? _('Guest network') : (n.kind == 'person' ? n.name : _('Home Wi-Fi'));
 		const bandText = n => n.kind != 'home' || n.bands.length != 1 ? '' : (n.bands[0] == '5g' ? _('5 GHz only') : _('2.4 GHz only'));
-		return hn.card(_('QR codes and printing'), [
+		return hn.card(guest ? _('QR code and printing') : _('QR codes and printing'), [
 			E('p', { 'class': 'vx-hint' }, [ _('Point a phone camera at a code to join without typing. Print puts only the card on the paper: the name, the password and the code.') ]),
 			nets.length ? E('ul', { 'class': 'vx-list vx-qr-list' }, nets.map(n => E('li', {}, [
 				E('div', { 'class': 'vx-rows' }, [
@@ -667,7 +742,6 @@ return view.extend({
 				E('span', { 'class': 'vx-hint vx-row-line' }, [ _('A cable is always used first. All Virox routers then use the 5 GHz channel of this router. Turn it off only if every access point has a cable and you want them on different channels.') ])
 			])
 			]),
-			ap.aps.length ? this.updateAllCard(this.data[15], ap) : ''
 		]);
 	},
 
@@ -1188,11 +1262,11 @@ return view.extend({
 		// "the update server could not be reached"); while checking, the last error is not shown
 		else if (!up.error || up.error == 'no_update') body.push(E('p', {}, [ up.checked ? _('This is the newest version.') : _('Not checked yet.') ]));
 		if (up.error && up.error != 'no_update' && !up.busy) body.push(E('p', { 'class': 'vx-warn-text', 'role': 'alert' }, [ hn.updateErrorText(up.error) ]));
-		if (((this.data[13] || {}).aps || []).length)
-			body.push(E('p', { 'class': 'vx-hint' }, [ _('With access points: update the whole house at once from Wi-Fi, Access points.') ]));
 		if (!up.busy && !up.installing)
 			body.push(E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.updateCheck(), _('Checking…')).then(() => hn.refresh(8000)) }, [ _('Check now') ]));
-		return hn.card(_('Update'), body, { 'id': 'vx-update' });
+		const ap = this.data[13];
+		return E('div', {}, [ hn.card(_('Update'), body, { 'id': 'vx-update' }),
+			ap && ap.mode != 'ap' && (ap.aps || []).length ? this.updateAllCard(this.data[15], ap) : '' ]);
 	},
 
 	// section 12 items 7-8, P7: help report, save / restore settings (remote help removed, BUILD-PLAN 15.9 item 1)
@@ -1317,8 +1391,22 @@ return view.extend({
 	// Settings as a list of sections, like the settings of a phone: each row opens one section
 	// alone (owner, 2026-11-19: one long page was too much at once). #section in the address;
 	// old anchors (#vx-update, #vx-mac, #vx-package) still lead to their section.
+	// the data of a part that is loaded only when the part opens: a "Loading…" line until it is there
+	need(list, draw) {
+		const miss = list.filter(x => this.data[x[0]] === undefined);
+		if (!miss.length) return draw();
+		const box = E('div', {}, [ hn.loading() ]);
+		Promise.all(miss.map(x => x[1]().catch(() => null))).then(r => {
+			miss.forEach((x, i) => { this.data[x[0]] = r[i]; });
+			box.replaceChildren(draw());
+		});
+		return box;
+	},
+
 	sections() {
 		const [ set, wf, gm, us, pp, dv, up, bl, pv, th, ls, wk, gu, ap, vp, ua, po, sc, ub, qc, ad, qa, ww ] = this.data;
+		const D = i => this.data[i];
+		const isAP = hn.isAccessPoint(ap);
 		const ICON = {
 			internet: 'M4 18h4v-6H4zM10 18h4V8h-4zM16 18h4V4h-4z',
 			lines: 'M4 8h16M4 16h16M8 4l-4 4 4 4M16 12l4 4-4 4',
@@ -1342,26 +1430,28 @@ return view.extend({
 				? [ 'lines', _('Lines and packages'), '', () => E('div', { 'id': 'vx-package' }, [ hn.section(_('Lines and packages'), '', [
 					E('p', { 'class': 'vx-hint' }, [ _('This router is an access point: the internet lines, the package and the open ports are set on the main router.') ]) ]) ]), 'internet' ]
 				: [ 'lines', ls && ls.enabled ? _('Lines and packages') : _('Package'), '', () => ls ? this.linesCard(ls) : E('div', { 'id': 'vx-package' }, [ this.packageCard(set) ]), 'internet' ],
-			[ 'ping', _('Ping and games'), '', () => this.pingCard(ls, gm, qa, ap), 'internet' ],
-			[ 'wifitest', _('Wi-Fi or internet?'), '', () => this.wifiTestCard(ls, ap), 'internet' ],
-			ww && ww.router && !hn.isAccessPoint(ap) ? [ 'wifiwan', _('Internet from Wi-Fi'), '', () => this.wifiWanCard(ww), 'internet' ] : null,
-			po && po.router && !hn.isAccessPoint(ap) ? [ 'ports', _('Open ports'), '', () => this.portsCard(po, dv, ls), 'internet' ] : null,
-			vp && !vp.ap ? [ 'vpn', _('VPN'), vp.enabled ? (vp.connected ? _('Connected') : _('Not connected')) : _('Off'), () => this.vpnCard(vp, dv, pp), 'internet' ] : null,
-			[ 'wifi', _('Wi-Fi'), _('Name and password, channels, network names'), () => this.wifiCard(wf, gu), 'wifi' ],
-			gu ? [ 'guest', _('Guest network'), '', () => this.guestCard(gu, ls), 'wifi' ] : null,
+			// everything that measures, in one place (sitemap-proposed.md): the ping over the day, the
+			// priority for games and calls, and "is it the Wi-Fi or the internet?"
+			[ 'ping', _('Quality and ping'), '', () => this.need([ [ 21, () => hn.api.quality(30) ] ], () => E('div', {}, [ this.pingCard(ls, gm, D(21), ap), this.wifiTestCard(ls, ap) ])), 'internet' ],
+			!isAP ? [ 'wifiwan', _('Internet from Wi-Fi'), '', () => this.need([ [ 22, () => hn.api.wifiWanStatus() ] ], () => D(22) && D(22).router ? this.wifiWanCard(D(22)) : hn.empty(_('Not available on this router.'))), 'internet' ] : null,
+			!isAP ? [ 'ports', _('Open ports'), '', () => this.need([ [ 16, () => hn.api.ports() ] ], () => D(16) ? this.portsCard(D(16), dv, ls) : hn.failed()), 'internet' ] : null,
+			!isAP ? [ 'vpn', _('VPN'), '', () => this.need([ [ 14, () => hn.api.vpn() ] ], () => D(14) && !D(14).ap ? this.vpnCard(D(14), dv, pp) : hn.empty(_('Not available on this router.'))), 'internet' ] : null,
+			[ 'wifi', _('Wi-Fi'), _('Name and password, channels, network names'), () => E('div', {}, [ this.wifiCard(wf, gu), qc ? this.qrCard(qc, false) : '' ]), 'wifi' ],
+			gu ? [ 'guest', _('Guest network'), '', () => E('div', {}, [ this.guestCard(gu, ls), qc ? this.qrCard(qc, true) : '' ]), 'wifi' ] : null,
 			ap ? [ 'aps', _('Access points'), '', () => this.apsCard(ap), 'wifi' ] : null,
 			wk ? [ 'identity', _('Personal passwords'), '', () => this.identityCard(wk, pp, dv), 'wifi' ] : null,
-			qc ? [ 'qr', _('QR codes and printing'), '', () => this.qrCard(qc), 'wifi' ] : null,
 			// one place for the times of the router itself (owner 2026-11-22: "Schedules" was the name
 			// of three places): Wi-Fi off, lights and the scheduled restart; the device times stay in Control
-			sc ? [ 'schedule', _('Wi-Fi, lights and restart times'), '', () => E('div', {}, [ this.scheduleCard(sc), sc.managed ? '' : this.restartCard(sc) ]), 'wifi' ] : null,
+			sc ? [ 'schedule', _('Wi-Fi and lights times'), '', () => this.scheduleCard(sc), 'wifi' ] : null,
 			[ 'family', _('Family logins'), _('Logins that see only their own devices'), () => this.usersCard(us, pp), 'settings' ],
 			[ 'update', _('Update'), up && up.available ? _('A new version is available') : _('Router version and updates'), () => this.updateCard(up), 'settings' ],
-			[ 'backup', _('Help and backup'), _('Help report, save and restore settings'), () => this.helpCard(bl), 'settings' ],
+			[ 'backup', _('Help and backup'), _('Help report, save and restore settings'), () => this.need([ [ 7, () => hn.api.backupList() ] ], () => this.helpCard(D(7))), 'settings' ],
+			// the scheduled restart is the router's own, not the Wi-Fi's (sitemap-proposed.md)
+			sc && !sc.managed ? [ 'restart', _('Scheduled restart'), _('Restart the router at a set time'), () => this.restartCard(sc), 'settings' ] : null,
 			ad ? [ 'addresses', _('Addresses'), _('The addresses of the Virox units and of the devices'), () => this.addressesCard(ad), 'settings' ] : null,
 			ub ? [ 'usb', _('USB disk and printer'), (ub.disks || []).length ? _('A disk is plugged in') : _('Share a flash disk or a printer'), () => this.usbCard(ub), 'settings' ] : null,
-			[ 'display', _('Display and language'), _('Language, look, light or dark, colour'), () => this.accountCard(pv, th, 'display'), 'settings' ],
-			[ 'router', _('Router and sign-out'), _('Quick setup, complete menu, sign out'), () => this.accountCard(pv, th, 'router'), 'settings' ]
+			[ 'display', _('Display and language'), _('Language, look, light or dark, colour'), () => this.need([ [ 8, () => hn.api.provisionInfo() ] ], () => this.accountCard(D(8), th, 'display')), 'settings' ],
+			[ 'router', _('Router and sign-out'), _('Quick setup, complete menu, sign out'), () => this.need([ [ 8, () => hn.api.provisionInfo() ] ], () => this.accountCard(D(8), th, 'router')), 'settings' ]
 		].filter(x => x);
 		return { list, ICON };
 	},
@@ -1374,7 +1464,8 @@ return view.extend({
 
 	sectionOf(hash) {
 		const h = (hash || '').replace(/^#/, '');
-		return ({ 'vx-package': 'lines', 'internet': 'lines', 'vx-lines': 'lines', 'vx-update': 'update', 'vx-mac': 'router', 'vx-wifi': 'wifi', 'vx-help': 'backup' })[h] || h;
+		return ({ 'vx-package': 'lines', 'internet': 'lines', 'vx-lines': 'lines', 'vx-update': 'update', 'vx-mac': 'router', 'vx-wifi': 'wifi', 'vx-help': 'backup',
+			'wifitest': 'ping', 'qr': 'wifi', 'vx-restart': 'restart' })[h] || h;
 	},
 
 	draw() {
@@ -1395,7 +1486,7 @@ return view.extend({
 				E('p', { 'class': 'vx-sub' }, [ page == 'internet'
 					? _('Your internet lines and packages, who uses which line, low ping for games and calls, and the VPN.')
 					: _('The Wi-Fi of the house, the network for visitors, the access points and a password for each person.') ]),
-				mine.length > 1 ? hn.tabs(mine.map(x => ({ id: x[0], label: x[1], pane: E('div', {}, [ x[3]() ]) })), mine.some(x => x[0] == want) ? want : null)
+				mine.length > 1 ? hn.tabs(mine.map(x => ({ id: x[0], label: x[1], pane: () => E('div', {}, [ x[3]() ]) })), mine.some(x => x[0] == want) ? want : null)
 					: (mine[0] ? mine[0][3]() : '')
 			);
 			return;
@@ -1425,7 +1516,17 @@ return view.extend({
 
 	// after an action (hn.refresh): the data again, drawn in place (the page and its listeners stay)
 	reload() {
-		return this.load().then(d => { if (d) { this.data = d; this.draw(); } });
+		return this.load().then(d => {
+			if (!d) return;
+			// the parts loaded on opening are read again too (an action may have changed them)
+			const old = this.data || [];
+			const again = [ [ 7, () => hn.api.backupList() ], [ 8, () => hn.api.provisionInfo() ], [ 14, () => hn.api.vpn() ], [ 16, () => hn.api.ports() ],
+				[ 21, () => hn.api.quality(30) ], [ 22, () => hn.api.wifiWanStatus() ] ].filter(x => old[x[0]] !== undefined);
+			return Promise.all(again.map(x => x[1]().catch(() => null))).then(r => {
+				again.forEach((x, i) => { d[x[0]] = r[i]; });
+				this.data = d; this.draw();
+			});
+		});
 	},
 
 	render(data) {
@@ -1434,6 +1535,8 @@ return view.extend({
 		this.data = data;
 		this.root = E('div', { 'class': 'vx-page vx-settings' });
 		window.addEventListener('popstate', () => this.draw());
+		// a part opened from the menu changes #part only
+		window.addEventListener('hashchange', () => { this.draw(); window.scrollTo(0, 0); });
 		this.draw();
 		return this.root;
 	},

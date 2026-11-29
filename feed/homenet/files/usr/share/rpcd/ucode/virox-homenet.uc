@@ -1201,13 +1201,17 @@ const homenet = {
 	wakes: {
 		call: function() {
 			let out = [];
+			// group: the two halves of a period (asleep or off from a time until a time) share it
 			cursor().foreach('homenet', 'wake', w => push(out, { id: w['.name'], device: w.device ?? '', time: w.time ?? '', days: w.days ?? '',
-				action: w.action ?? 'wake', enabled: w.enabled != '0' }));
+				action: w.action ?? 'wake', enabled: w.enabled != '0', group: w.group ?? null }));
 			return { wakes: out };
 		}
 	},
 	wake_add: {
-		args: { id: '', time: '', days: '', action: '' },
+		// until (owner 2026-11-29: "asleep from 23:00 to 7:00"): a period; sleep or shut down at time,
+		// switch on at until (the next day when until is not later than time); both halves share a
+		// group and go together
+		args: { id: '', time: '', days: '', action: '', until: '' },
 		call: function(req) {
 			const a = req.args, action = a.action || 'wake';
 			if (!length(filter(tsv('device-macs.tsv', true), f => f[1] == a.id))) return { result: false, error: 'unknown_device' };
@@ -1216,17 +1220,36 @@ const homenet = {
 			if (!(action in [ 'wake', 'shutdown', 'sleep' ])) return { result: false, error: 'invalid_action' };
 			// shutting down or sleep needs the program on that computer (wake needs only the MAC)
 			if (action != 'wake' && !pc_programs()[a.id]) return { result: false, error: 'no_program' };
+			const until = a.until ?? '';
+			if (until != '') {
+				if (action == 'wake') return { result: false, error: 'invalid_action' };
+				if (!match(until, /^([01][0-9]|2[0-3]):[0-5][0-9]$/) || until == a.time) return { result: false, error: 'invalid_time' };
+			}
 			const c = cursor();
 			let n = 0;
 			c.foreach('homenet', 'wake', () => { n++; });
-			if (n >= 32) return { result: false, error: 'too_many' };
+			if (n >= (until != '' ? 31 : 32)) return { result: false, error: 'too_many' };
 			// a named section: an unnamed one gets a new name when another one is deleted
-			let k = 1;
-			while (c.get('homenet', `wake${k}`) != null) k++;
-			const sid = `wake${k}`;
-			c.set('homenet', sid, 'wake');
-			c.set('homenet', sid, 'device', a.id); c.set('homenet', sid, 'time', a.time); c.set('homenet', sid, 'days', a.days);
-			if (action != 'wake') c.set('homenet', sid, 'action', action);
+			const add = (time, days, act, group) => {
+				let k = 1;
+				while (c.get('homenet', `wake${k}`) != null) k++;
+				const sid = `wake${k}`;
+				c.set('homenet', sid, 'wake');
+				c.set('homenet', sid, 'device', a.id); c.set('homenet', sid, 'time', time); c.set('homenet', sid, 'days', days);
+				if (act != 'wake') c.set('homenet', sid, 'action', act);
+				if (group) c.set('homenet', sid, 'group', group);
+				return sid;
+			};
+			let sid;
+			if (until == '') sid = add(a.time, a.days, action, null);
+			else {
+				sid = add(a.time, a.days, action, null);
+				c.set('homenet', sid, 'group', sid);
+				// past midnight: the switching on falls on the next day of each chosen day
+				const next = until <= a.time;
+				const days = next ? join('', sort(uniq(map(split(a.days, ''), d => `${(+d + 1) % 7}`)))) : a.days;
+				add(until, days, 'wake', sid);
+			}
 			c.commit('homenet');
 			system('/usr/libexec/homenet/wake-sched cron >/dev/null 2>&1');
 			return { result: true, id: sid };
@@ -1237,7 +1260,12 @@ const homenet = {
 		call: function(req) {
 			const c = cursor();
 			if (c.get('homenet', req.args.id ?? '') != 'wake') return { result: false, error: 'unknown_wake' };
-			c.delete('homenet', req.args.id); c.commit('homenet');
+			// a half of a period takes the other half with it
+			const g = c.get('homenet', req.args.id, 'group');
+			const gone = [ req.args.id ];
+			if (g) c.foreach('homenet', 'wake', w => { if (w.group == g && w['.name'] != req.args.id) push(gone, w['.name']); });
+			for (let id in gone) c.delete('homenet', id);
+			c.commit('homenet');
 			system('/usr/libexec/homenet/wake-sched cron >/dev/null 2>&1');
 			return { result: true };
 		}
@@ -1389,20 +1417,19 @@ const homenet = {
 		args: { minutes: 0 },
 		call: function(req) {
 			let m = int(+(req.args.minutes ?? 0)); if (!(m >= 5 && m <= 240)) m = 30;
-			const c = cursor(), size = m * 60, num = x => x == '-' ? null : +x, rnd = x => int(x + 0.5);
+			const c = cursor(), size = m * 60, num = x => x == '-' ? null : +x;
+			// summed per bucket by homenet/quality (awk): summing 2880 rows here took 2.8 s
 			let per = {}, now = {};
-			for (let l in split(sh_out('/usr/libexec/homenet/quality show 2>/dev/null'), '\n')) {
+			for (let l in split(sh_out(`/usr/libexec/homenet/quality buckets ${size} 2>/dev/null`), '\n')) {
 				const f = split(l, ' ');
-				if (length(f) < 8) continue;
-				const n = f[0], t = +f[1], r = { avg: num(f[2]), max: num(f[3]), jit: num(f[4]), loss: +f[5], rx: num(f[6]), tx: num(f[7]) };
-				now[n] = { time: t, ping_ms: r.avg, worst_ms: r.max, jitter_ms: r.jit, loss_pct: r.loss, down_kbit: r.rx, up_kbit: r.tx };
-				const k = int(t / size) * size;
-				if (!per[n]) per[n] = {};
-				if (!per[n][k]) per[n][k] = { t: k, n: 0, ok: 0, avg: 0, max: null, jit: 0, loss: 0, rxn: 0, rx: 0, tx: 0 };
-				const b = per[n][k];
-				b.n++; b.loss += r.loss;
-				if (r.avg != null) { b.ok++; b.avg += r.avg; b.jit += r.jit ?? 0; if (b.max == null || r.max > b.max) b.max = r.max; }
-				if (r.rx != null) { b.rxn++; b.rx += r.rx; b.tx += r.tx ?? 0; }
+				if (length(f) < 9) continue;
+				const n = f[0];
+				if (f[1] == 'now')
+					now[n] = { time: +f[2], ping_ms: num(f[3]), worst_ms: num(f[4]), jitter_ms: num(f[5]), loss_pct: +f[6], down_kbit: num(f[7]), up_kbit: num(f[8]) };
+				else if (f[1] == 'b') {
+					if (!per[n]) per[n] = [];
+					push(per[n], { time: +f[2], ping_ms: num(f[3]), worst_ms: num(f[4]), jitter_ms: num(f[5]), loss_pct: +f[6], down_kbit: num(f[7]), up_kbit: num(f[8]) });
+				}
 			}
 			let lines = [];
 			for (let n in sort(keys(per))) {
@@ -1410,10 +1437,7 @@ const homenet = {
 				// 30000 default): the shipped default made the page judge "house busy" on a guess
 				const measured = c.get('lines', `line${n}`, 'measured') == '1' || (c.get('lines', `line${n}`, 'down_kbit') ?? '30000') != '30000';
 				const sp = k => { const v = c.get('lines', `line${n}`, k); return measured && v != null && +v > 0 ? +v : null; };
-				push(lines, { line: +n, now: now[n], down_kbit: sp('down_kbit'), up_kbit: sp('up_kbit'),
-					buckets: map(sort(values(per[n]), (a, b) => a.t - b.t), b => ({
-						time: b.t, ping_ms: b.ok ? rnd(b.avg / b.ok) : null, worst_ms: b.max, jitter_ms: b.ok ? rnd(b.jit / b.ok) : null,
-						loss_pct: rnd(b.loss / b.n), down_kbit: b.rxn ? rnd(b.rx / b.rxn) : null, up_kbit: b.rxn ? rnd(b.tx / b.rxn) : null })) });
+				push(lines, { line: +n, now: now[n], down_kbit: sp('down_kbit'), up_kbit: sp('up_kbit'), buckets: per[n] });
 			}
 			return { minutes: m, lines };
 		}

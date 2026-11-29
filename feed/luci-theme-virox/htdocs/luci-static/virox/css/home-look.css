@@ -448,3 +448,30 @@ html[dir="rtl"] .vx-nm-lines { inset-inline-start: auto; inset-inline-end: 0; }
 .vx-nm-key { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--hl-muted); font-size: .85em; }
 .vx-nm-key span { display: inline-block; inline-size: 28px; block-size: 0; border-block-start: 2px solid var(--vx-text-muted); }
 .vx-nm-key span.air { border-block-start: 2px dashed var(--vx-accent); margin-inline-start: 12px; }
+
+/* Our menu items like the "Advanced settings" categories (owner 2026-11-29: "their look, the mouse
+   movement and the speed are better"): each page its own icon colour, the accent fill with white
+   text on hover and when open (0.2 s), its parts sliding out below with the moving underline. */
+.main .main-left .nav > li > a.vx-own { transition: background-color .2s, color .2s !important; }
+.main .main-left .nav > li > a.vx-own .menu-icon { transition: background-color .2s; }
+.main .main-left .nav > li > a.vx-own[data-page="home"] .menu-icon { color: #5e72e4; }
+.main .main-left .nav > li > a.vx-own[data-page="devices"] .menu-icon { color: #11cdef; }
+.main .main-left .nav > li > a.vx-own[data-page="usage"] .menu-icon { color: #2dce89; }
+.main .main-left .nav > li > a.vx-own[data-page="control"] .menu-icon { color: #fb6340; }
+.main .main-left .nav > li > a.vx-own[data-page="internet"] .menu-icon { color: #8965e0; }
+.main .main-left .nav > li > a.vx-own[data-page="wifi"] .menu-icon { color: #11cdef; }
+.main .main-left .nav > li > a.vx-own[data-page="settings"] .menu-icon { color: #f5a623; }
+.main .main-left .nav > li > a.vx-own[data-page="me"] .menu-icon { color: #5e72e4; }
+.main .main-left .nav > li > a.vx-own:hover, .main .main-left .nav > li > a.vx-own.active,
+.main .main-left .nav > li.slide > a.vx-own.menu.active {
+	background: var(--vx-accent) !important; color: #fff !important; box-shadow: none !important; }
+.main .main-left .nav > li > a.vx-own:hover .menu-icon, .main .main-left .nav > li > a.vx-own.active .menu-icon { color: #fff !important; }
+.main .main-left .nav > li.slide > a.vx-own.menu::after { color: currentColor; }
+.main .main-left .nav > li.slide > a.vx-own.menu::before { display: none !important; }
+.main .main-left .nav li.slide .slide-menu li::after { background-color: var(--vx-accent) !important; }
+
+/* Usage, per line (owner 2026-11-29) */
+.vx-lines-use { display: grid; gap: var(--vx-space-4, 16px); grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.vx-line-use .vx-line-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.vx-line-use .vx-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.vx-line-use .vx-inline input { max-inline-size: 140px; }

@@ -3888,3 +3888,222 @@ msgstr "آخر قياس %s."
 
 msgid "Could not update; still works on the old version"
 msgstr "تعذّر التحديث، ويعمل على النسخة القديمة"
+
+msgid "Modem page"
+msgstr "صفحة المودم"
+
+msgid "Opens the settings page of this line's modem, also when the browser refuses its old security. You log in there with the modem's own password; it stays open 30 minutes."
+msgstr "يفتح صفحة إعدادات مودم هذا الخط، حتى إن رفض المتصفح حمايتها القديمة. تدخل فيها بكلمة مرور المودم نفسه، وتبقى مفتوحة 30 دقيقة."
+
+msgid "Open the page"
+msgstr "افتح الصفحة"
+
+msgid "Opening the modem page…"
+msgstr "جارٍ فتح صفحة المودم…"
+
+msgid "The modem page is open in a new tab: %s"
+msgstr "صفحة المودم مفتوحة في علامة تبويب جديدة: %s"
+
+msgid "This line has no modem page on the router side (the modem may be in bridge mode)."
+msgstr "لا توجد صفحة مودم لهذا الخط من جهة الراوتر (قد يكون المودم في وضع الجسر)."
+
+msgid "The program that opens old modem pages is missing on this router. Update the router."
+msgstr "البرنامج الذي يفتح صفحات المودم القديمة غير موجود على هذا الراوتر. حدّث الراوتر."
+
+msgid "Asleep from … until …"
+msgstr "في وضع السكون من … إلى …"
+
+msgid "Off from … until …"
+msgstr "مطفأ من … إلى …"
+
+msgid "Switch on at a time"
+msgstr "تشغيل في ساعة معينة"
+
+msgid "Shut down at a time"
+msgstr "إطفاء في ساعة معينة"
+
+msgid "Sleep at a time"
+msgstr "سكون في ساعة معينة"
+
+msgid "Until"
+msgstr "حتى"
+
+msgid "The computer is switched on again at this time (the next morning when it is earlier). Switching on needs a cable and Wake-on-LAN."
+msgstr "يعود الكمبيوتر للعمل في هذه الساعة (في الصباح التالي إن كانت أبكر). التشغيل يحتاج كابلًا وتفعيل Wake-on-LAN."
+
+msgid "Asleep from %s until %s"
+msgstr "في وضع السكون من %s إلى %s"
+
+msgid "Off from %s until %s"
+msgstr "مطفأ من %s إلى %s"
+
+msgid "For example: the office computer asleep every night from 23:00 until 7:00, or off on Friday."
+msgstr "مثلًا: كمبيوتر المكتب في وضع السكون كل ليلة من 23:00 إلى 7:00، أو مطفأ يوم الجمعة."
+
+msgid "Quality and ping"
+msgstr "الجودة والبنج"
+
+msgid "Wi-Fi and lights times"
+msgstr "مواعيد الواي فاي والأضواء"
+
+msgid "QR code and printing"
+msgstr "رمز QR والطباعة"
+
+msgid "Restart the router at a set time"
+msgstr "إعادة تشغيل الراوتر في موعد محدد"
+
+msgid "Correct it on the Usage page"
+msgstr "صحّحه من صفحة الاستهلاك"
+
+msgid "Overview"
+msgstr "نظرة عامة"
+
+msgid "Sites"
+msgstr "المواقع"
+
+msgid "Not available on this router."
+msgstr "غير متاح على هذا الراوتر."
+
+msgid "The upload follows the line by itself and stays just under what it carries, so an upload cannot fill it and games and calls keep a low ping. The download is not held back. Measuring gives the starting figure and uses about 60 MB of the package."
+msgstr "الرفع يتبع الخط وحده ويبقى أقل قليلًا مما يحمله، فلا يملؤه أي رفع ويبقى البنج منخفضًا للألعاب والمكالمات. التحميل لا يُقيَّد. القياس يعطي الرقم الذي يبدأ منه ويستهلك نحو 60 ميجا من الباقة."
+
+msgid "Upload now: %s"
+msgstr "الرفع الآن: %s"
+
+msgid "Reconnect"
+msgstr "إعادة الاتصال"
+
+msgid "Drops this line for a few seconds and connects it again, without restarting the router. Devices on it wait a moment."
+msgstr "يقطع هذا الخط ثواني ثم يوصله من جديد، من غير إعادة تشغيل الراوتر. الأجهزة عليه تنتظر لحظة."
+
+msgid "Reconnect this line?"
+msgstr "إعادة اتصال هذا الخط؟"
+
+msgid "The internet on this line stops for a few seconds."
+msgstr "يتوقف الإنترنت على هذا الخط بضع ثوانٍ."
+
+msgid "Reconnecting… it is back in a few seconds."
+msgstr "جارٍ إعادة الاتصال… يعود خلال ثوانٍ."
+
+msgid "This line is not set up on this router."
+msgstr "هذا الخط غير مُعدّ على هذا الراوتر."
+
+msgid "By person"
+msgstr "حسب الشخص"
+
+msgid "By line"
+msgstr "حسب الخط"
+
+msgid "No people yet. Group devices under a person on the Devices page."
+msgstr "لا يوجد أشخاص بعد. اجمع الأجهزة تحت شخص من صفحة الأجهزة."
+
+msgid "The modem refused this user name or password. Type them again."
+msgstr "رفض المودم اسم المستخدم أو كلمة المرور. اكتبهما من جديد."
+
+msgid "The modem stopped logins for a while after wrong passwords. Wait a few minutes, then try again."
+msgstr "أوقف المودم الدخول فترة بعد كلمات مرور خاطئة. انتظر بضع دقائق ثم حاول مرة أخرى."
+
+msgid "The modem did not answer."
+msgstr "المودم لم يرد."
+
+msgid "Type the modem login first."
+msgstr "اكتب بيانات دخول المودم أولًا."
+
+msgid "The modem answered, but its line could not be read."
+msgstr "رد المودم، لكن تعذّرت قراءة الخط."
+
+msgid "The modem is being read now. Try again in a few seconds."
+msgstr "تجري قراءة المودم الآن. حاول بعد ثوانٍ."
+
+msgid "Modem user name"
+msgstr "اسم مستخدم المودم"
+
+msgid "Modem password"
+msgstr "كلمة مرور المودم"
+
+msgid "Modem login"
+msgstr "دخول المودم"
+
+msgid "Read the line from the modem"
+msgstr "قراءة الخط من المودم"
+
+msgid "The login of the modem itself (its sticker or the internet company). The router keeps it, reads the telephone line every 10 minutes and signs out at once. The modem allows one signed-in person: if you are on its page at that second, it signs you out."
+msgstr "بيانات دخول المودم نفسه (من الملصق أو من شركة الإنترنت). يحفظها الراوتر ويقرأ خط التليفون كل 10 دقائق ثم يخرج فورًا. المودم يسمح بشخص واحد داخل: إن كنت على صفحته في تلك الثانية فسيُخرجك."
+
+msgid "Signing in to the modem…"
+msgstr "جارٍ الدخول إلى المودم…"
+
+msgid "Saved. The line was read."
+msgstr "تم الحفظ وقراءة الخط."
+
+msgid "Remove the login"
+msgstr "حذف بيانات الدخول"
+
+msgid "Telephone line"
+msgstr "خط التليفون"
+
+msgid "Fair"
+msgstr "متوسط"
+
+msgid "Sync speed"
+msgstr "سرعة المزامنة"
+
+msgid "What the modem and the exchange agreed on; the real speed is a little lower."
+msgstr "ما اتفق عليه المودم والسنترال؛ السرعة الفعلية أقل قليلًا."
+
+msgid "Most the line can take"
+msgstr "أقصى ما يتحمله الخط"
+
+msgid "Noise margin"
+msgstr "هامش التشويش"
+
+msgid "Room against noise. 10 dB or more is good; under 6 dB the line drops or loses data."
+msgstr "المساحة المتاحة ضد التشويش. 10 dB أو أكثر جيد، وأقل من 6 dB يفصل الخط أو يضيّع بيانات."
+
+msgid "Attenuation"
+msgstr "التوهين"
+
+msgid "How much the signal weakens on the way: higher = longer or worse cable."
+msgstr "مقدار ضعف الإشارة في الطريق: الأعلى يعني كابلًا أطول أو أسوأ."
+
+msgid "Errors since the last sync"
+msgstr "الأخطاء منذ آخر مزامنة"
+
+msgid "CRC errors are data that arrived broken and was sent again. Thousands in a few hours mean noise on the line (cable, splitter, a phone without a filter)."
+msgstr "أخطاء CRC بيانات وصلت تالفة وأُعيد إرسالها. آلاف منها في ساعات قليلة تعني تشويشًا على الخط (الكابل أو الفلتر أو تليفون بدون فلتر)."
+
+msgid "Connected for"
+msgstr "متصل منذ"
+
+msgid "%s days"
+msgstr "%s يوم"
+
+msgid "Resyncs"
+msgstr "مرات إعادة المزامنة"
+
+msgid "How many times the line dropped and came back since the modem started."
+msgstr "عدد مرات انقطاع الخط ورجوعه منذ تشغيل المودم."
+
+msgid "Read"
+msgstr "آخر قراءة"
+
+msgid "Read now"
+msgstr "اقرأ الآن"
+
+msgid "The modem did not accept the restart."
+msgstr "لم يقبل المودم إعادة التشغيل."
+
+msgid "Restart the modem"
+msgstr "إعادة تشغيل المودم"
+
+msgid "Like switching it off and on: the line syncs again. The internet on this line stops for about 3 to 5 minutes; its devices move to the other line meanwhile."
+msgstr "مثل إطفائه وتشغيله: يعيد الخط المزامنة. يتوقف الإنترنت على هذا الخط من 3 إلى 5 دقائق تقريبًا، وتنتقل أجهزته للخط الآخر في هذه الأثناء."
+
+msgid "Restart this modem?"
+msgstr "إعادة تشغيل هذا المودم؟"
+
+msgid "The internet on this line stops for about 3 to 5 minutes."
+msgstr "يتوقف الإنترنت على هذا الخط من 3 إلى 5 دقائق تقريبًا."
+
+msgid "The modem is restarting. It is back in a few minutes."
+msgstr "المودم يعيد التشغيل. يعود خلال دقائق."

@@ -17,6 +17,12 @@
 #   lines tune <1|2>                P5: measure download AND upload in the background (about 20 s),
 #                                   then shape at 90 % of both: OK started | ERR busy
 #   lines tune-state <1|2>          RUN | OK <down kbit/s> <up kbit/s> | ERR <code>
+#   lines reconnect <1|2>           the line's connection down and up again, without restarting the
+#                                   router (owner 2026-11-29): OK started | ERR <code>
+#   lines modem-open <1|2>          the settings page of the line's modem (owner 2026-11-29): many
+#                                   ISP modems speak only old TLS 1.0 that browsers refuse; the
+#                                   router opens it for them for 30 minutes on its LAN address:
+#                                   OK port <port> | OK direct <url> | ERR <code>
 #
 # One LAN bridge (R6): the line choice only changes the internet path. A connection gets its line
 # once, when it starts (ct mark), and keeps it; "both lines" spreads connections by destination
@@ -31,6 +37,8 @@ LN_USAGE="$LN_RUN/usage.tsv"              # line cycle_start bytes alerted_level
 LN_DAYS="$LN_RUN/days.tsv"                # day line bytes                          (RAM, saved every 10 min)
 LN_HEALTH="$LN_RUN/health"                # line up|down
 LN_COUNT="$LN_RUN/counters"               # dev rx tx
+LN_UPNOW="$LN_RUN/up-now"                 # line upload_kbit base_ping_ms cut_kbit cut_time (the upload follows the line)
+LN_PIN=/usr/share/homenet/lines-pin.txt   # services that tie a session to one address
 MASK=0xff00
 MARK1=0x100
 MARK2=0x200
@@ -43,6 +51,12 @@ ln_dev() {
 	d="$(ubus call "network.interface.$(ln_iface "$1")" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)"
 	[ -n "$d" ] || d="$(uci -q get "network.$(ln_iface "$1").device")"
 	echo "$d"
+}
+# the upload rate the line follows now (ln_autoup), empty before the first change
+ln_up_now() { awk -v l="$1" '$1 == l { print $2 }' "$LN_UPNOW" 2>/dev/null; }
+ln_pin() { # 4|6: the pinned ranges of that family, comma separated
+	[ "$1" = 4 ] && awk '!/^#/ && NF && $1 !~ /:/ { printf "%s%s", s, $1; s = ", " }' "$LN_PIN" 2>/dev/null
+	[ "$1" = 6 ] && awk '!/^#/ && NF && $1 ~ /:/ { printf "%s%s", s, $1; s = ", " }' "$LN_PIN" 2>/dev/null
 }
 ln_health() { awk -v l="$1" '$1 == l { print $2; f = 1 } END { if (!f) print "up" }' "$LN_HEALTH" 2>/dev/null || echo up; }
 # the guest network's line now: 1, 2, 3 (both, both up) or empty (the default route)
@@ -159,11 +173,24 @@ ln_nft() {
 			if [ -n "$e" ]; then echo "	set $s { type ether_addr; elements = { $e }; }"
 			else echo "	set $s { type ether_addr; }"; fi
 		done
-		echo "	chain to1 { ct mark set ct mark and 0xffff00ff or $MARK1; }"
-		echo "	chain to2 { ct mark set ct mark and 0xffff00ff or $MARK2; }"
+		# YouTube, Facebook, Cloudflare sites... tie a session to the address that opened it: a device
+		# on both lines reaches them over one line (owner 2026-11-29: their videos and the anime sites
+		# behind Cloudflare broke when the page came over one line and the video over the other)
+		p4="$(ln_pin 4)"; p6="$(ln_pin 6)"
+		if [ -n "$p4" ]; then echo "	set pin4 { type ipv4_addr; flags interval; auto-merge; elements = { $p4 }; }"
+		else echo "	set pin4 { type ipv4_addr; flags interval; }"; fi
+		if [ -n "$p6" ]; then echo "	set pin6 { type ipv6_addr; flags interval; auto-merge; elements = { $p6 }; }"
+		else echo "	set pin6 { type ipv6_addr; flags interval; }"; fi
+		# the first rule that picks a line decides: to1/to2 also set the packet mark and end the chain
+		# (with a plain return the rules below ran too, and the last one, "both lines" by server,
+		# replaced every choice above it: the pinned services and the per-connection spread never
+		# took effect; found 2026-11-29)
+		echo "	chain to1 { ct mark set ct mark and 0xffff00ff or $MARK1; meta mark set ct mark and $MASK; accept; }"
+		echo "	chain to2 { ct mark set ct mark and 0xffff00ff or $MARK2; meta mark set ct mark and $MASK; accept; }"
 		echo "	chain pre {"
 		echo "		type filter hook prerouting priority mangle; policy accept;"
 		[ "$(uci -q get homenet.guest.enabled)" = 1 ] && [ "$(ln_guest_line)" = 3 ] && {
+			echo "		iifname \"br-guest\" ct state new ip daddr @pin4 jhash ip saddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
 			echo "		iifname \"br-guest\" ct state new meta nfproto ipv4 jhash ip daddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
 			echo "		iifname \"br-guest\" meta mark set ct mark and $MASK return"
 		}
@@ -172,6 +199,15 @@ ln_nft() {
 		echo "		iifname != \"$lan\" return"
 		echo "		ct state new ether saddr @l1 jump to1"
 		echo "		ct state new ether saddr @l2 jump to2"
+		echo "		ct state new ether saddr @both ip daddr @pin4 jhash ether saddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
+		echo "		ct state new ether saddr @both ip6 daddr @pin6 jhash ether saddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
+		# the rest per connection (owner 2026-11-29: IDM opens 8 connections to one server for one
+		# file; spread by server it got one line, spread by connection it gets both): new connections
+		# take the lines in turn (a hash of server and port sent all 8 over one line in the live test);
+		# other protocols by server
+		# (only what leaves the house counts: a DNS question to this router took every other turn,
+		# so each download came after one and always got the same line)
+		echo "		ct state new ether saddr @both meta l4proto { tcp, udp } fib daddr type != local numgen inc mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
 		echo "		ct state new ether saddr @both meta nfproto ipv4 jhash ip daddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
 		echo "		ct state new ether saddr @both meta nfproto ipv6 jhash ip6 daddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
 		echo "		meta mark set ct mark and $MASK"
@@ -201,7 +237,7 @@ ln_shaper() {
 		ip link del "$ifb" 2>/dev/null
 		if ln_enabled; then [ "$(uci -q get "lines.line$n.shaper")" != 0 ] || continue
 		else [ "$n" = 1 ] && [ "$(uci -q get lines.line1.shaper_single)" = 1 ] || continue; fi
-		up="$(uci -q get "lines.line$n.up_kbit" || echo 30000)"
+		up="$(ln_up_now "$n")"; [ -n "$up" ] || up="$(uci -q get "lines.line$n.up_kbit" || echo 30000)"
 		down="$(uci -q get "lines.line$n.down_kbit" || echo 30000)"
 		# R7: games and calls first (diffserv4) in both directions, on each line separately
 		# P5: the overhead of the link in front of Virox (a DSL modem: VDSL2 with PPPoE by default)
@@ -212,6 +248,11 @@ ln_shaper() {
 		# upload and games and calls wait behind them; cake drops the redundant ones (ack-filter)
 		ack=""; [ "$up" -gt 0 ] && [ $(( down / up )) -ge 8 ] && ack="ack-filter"
 		tc qdisc replace dev "$dev" root cake bandwidth "${up}kbit" diffserv4 nat $ack $oh 2>/dev/null
+		devs="$devs${devs:+, }\"$dev\""
+		# the download is shaped only on request (shape_down=1): it costs the most CPU (every byte
+		# passes an ifb), and a fixed figure is wrong as soon as the modem syncs at another speed;
+		# most of the lag on a DSL line comes from a full upload, which is shaped and follows the line
+		[ "$(uci -q get "lines.line$n.shape_down")" = 1 ] || continue
 		ip link add "$ifb" type ifb 2>/dev/null && ip link set "$ifb" up &&
 		tc qdisc add dev "$dev" handle ffff: ingress 2>/dev/null &&
 		{ # the download of a priority device (homenet/controls prio_apply) gets its tin from the
@@ -219,7 +260,6 @@ ln_shaper() {
 		  tc filter add dev "$dev" parent ffff: protocol all prio 10 u32 match u32 0 0 action ctinfo dscp 0xfc000000 0x01000000 action mirred egress redirect dev "$ifb" 2>/dev/null ||
 		  tc filter add dev "$dev" parent ffff: protocol all prio 10 u32 match u32 0 0 action mirred egress redirect dev "$ifb" 2>/dev/null; } &&
 		tc qdisc replace dev "$ifb" root cake bandwidth "${down}kbit" diffserv4 nat wash ingress $oh 2>/dev/null
-		devs="$devs${devs:+, }\"$dev\""
 	done
 	ln_qos_marks "$devs"
 	return 0
@@ -326,8 +366,76 @@ ln_probe() {
 }
 # bytes received on the line's device (0 when it has none)
 ln_rx() { local d; d="$(ln_dev "$1")"; cat "/sys/class/net/$d/statistics/rx_bytes" 2>/dev/null || echo 0; }
+# P5b, the upload follows the line (owner 2026-11-29: "the line never stays on one figure"; no extra
+# load on the router): every 10 s in the watch, only on a shaped line. Quiet line: learn its normal
+# ping. Busy line (upload at 30 % of the rate or more): ping 30 ms over normal = the upload waits in
+# the modem, so shape just under what really went out; ping normal and the upload near the rate =
+# room, 5 % more. Never under 256 kbit, never over up_max (default twice the measured, at least
+# 10 Mbit). One ping per busy line, one tc change when the figure moves 3 % or more; nothing is
+# written to flash (the rate lives in RAM; a new measure starts it again from the measured figure).
+ln_autoup() { # <line> <bytes sent in the last 10 s>
+	local n="$1" dev up cur base load rtt hi new ceil host pings cut cut_t now floor sync
+	[ "$(uci -q get "lines.line$n.auto_up")" = 0 ] && return 0
+	dev="$(ln_dev "$n")"; [ -n "$dev" ] || return 0
+	tc qdisc show dev "$dev" root 2>/dev/null | grep -q cake || return 0
+	up="$(uci -q get "lines.line$n.up_kbit" || echo 30000)"
+	cur="$(ln_up_now "$n")"; [ -n "$cur" ] || cur="$up"
+	base="$(awk -v l="$n" '$1 == l { print $3 }' "$LN_UPNOW" 2>/dev/null)"
+	# the last rate that had to be cut, and when: for 10 minutes the rate does not climb more than
+	# 95 % of it (2026-11-29 test: it climbed back over the line's real 3.3 Mbit every minute and the
+	# PC's pings rose to 200-300 ms each time)
+	cut="$(awk -v l="$n" '$1 == l { print $4 }' "$LN_UPNOW" 2>/dev/null)"; cut_t="$(awk -v l="$n" '$1 == l { print $5 }' "$LN_UPNOW" 2>/dev/null)"
+	now="$(date +%s)"
+	load=$(( $2 * 8 / 10000 ))
+	host="$(uci -q get "lines.line$n.probe_hosts" || uci -q get lines.main.probe_hosts || echo 1.1.1.1)"; host="${host%% *}"
+	# a busy line gets 3 pings a second apart (one every 10 s missed the queue: 2026-11-29 test),
+	# a quiet one 1; rtt = the lowest, hi = the highest
+	pings=1; [ "$load" -ge 200 ] && [ "$load" -ge $((cur * 7 / 10)) ] && pings=3
+	rtt="$(ping -I "$dev" -c "$pings" -W 2 "$host" 2>/dev/null | sed -n 's/.*time=\([0-9]*\).*/\1/p' | sort -n)"
+	[ -n "$rtt" ] || return 0
+	hi="$(echo "$rtt" | tail -1)"; rtt="$(echo "$rtt" | head -1)"
+	new="$cur"
+	# 2026-11-29 live: a full download raised the ping while the upload carried only its ACKs; read as
+	# "the upload waits", the rate was cut again and again down to 218 kbit. Now only an upload that
+	# is really at its rate (70 % or more) is cut or raised; a quiet upload goes back up step by step
+	# to the measured figure.
+	if [ "$load" -ge $((cur * 7 / 10)) ] && [ "$load" -ge 200 ]; then
+		[ -n "$base" ] || base="$rtt"
+		if [ "$hi" -gt $((base + 30)) ]; then
+			new=$((cur * 9 / 10)); cut="$cur"; cut_t="$now"
+		elif [ "$hi" -le $((base + 10)) ]; then
+			new=$((cur * 105 / 100))
+		fi
+	elif [ "$load" -lt $((cur * 3 / 10)) ]; then
+		# quiet: the lowest ping, drifting up 1 ms a time (the route may change)
+		if [ -z "$base" ]; then base="$rtt"; else base=$((base + 1)); [ "$rtt" -ge "$base" ] || base="$rtt"; fi
+		[ "$cur" -lt "$up" ] && { new=$((cur * 105 / 100)); [ "$new" -le "$up" ] || new="$up"; }
+	fi
+	ceil="$(uci -q get "lines.line$n.up_max")"; [ -n "$ceil" ] || { ceil=$((up * 2)); [ "$ceil" -ge 10000 ] || ceil=10000; }
+	[ -n "$cut" ] && [ "$cut" -gt 0 ] && [ -n "$cut_t" ] && [ $((now - cut_t)) -lt 600 ] && [ $((cut * 95 / 100)) -lt "$ceil" ] && ceil=$((cut * 95 / 100))
+	# what the modem syncs at upstream (homenet/modem, a reading of the last 30 minutes): never above it
+	sync="$(awk '$1 == "Upstream_current_rate" { r = $2 } $1 == "time" { t = $2 } END { if (r && t) print r, t }' "$LN_RUN/modem-$n.read" 2>/dev/null)"
+	if [ -n "$sync" ]; then set -- $sync; [ $((now - $2)) -lt 1800 ] && [ $(($1 * 95 / 100)) -lt "$ceil" ] && ceil=$(($1 * 95 / 100)); fi
+	[ "$new" -le "$ceil" ] || new="$ceil"
+	[ "$new" -gt "$cur" ] && [ "$cur" -ge "$ceil" ] && new="$cur"
+	# never under 256 kbit nor under a quarter of the measured figure, whatever came before
+	floor=$((up / 4)); [ "$floor" -ge 256 ] || floor=256
+	[ "$new" -ge "$floor" ] || new="$floor"
+	if [ $(( (new - cur) * 100 / cur )) -ge 3 ] || [ $(( (cur - new) * 100 / cur )) -ge 3 ]; then
+		tc qdisc change dev "$dev" root cake bandwidth "${new}kbit" 2>/dev/null || new="$cur"
+	else new="$cur"; fi
+	{ grep -v "^$n " "$LN_UPNOW" 2>/dev/null; echo "$n $new $base ${cut:-0} ${cut_t:-0}"; } > "$LN_UPNOW.new" && mv "$LN_UPNOW.new" "$LN_UPNOW"
+}
+ln_tx() { local d; d="$(ln_dev "$1")"; cat "/sys/class/net/$d/statistics/tx_bytes" 2>/dev/null || echo 0; }
+# the loss of the line over the last 3 minutes, from the minute pings of homenet/quality (no new
+# pings): bad = 30 % or more in each of them, ok = 20 % or less in each, mid otherwise or unknown
+ln_loss() {
+	tail -n 3 "$HN_RUN/quality/line$1.tsv" 2>/dev/null | awk -F '\t' '
+		{ n++; if ($5 + 0 >= 30) b++; if ($5 + 0 <= 20) g++ }
+		END { if (n < 3) print "mid"; else if (b == 3) print "bad"; else if (g == 3) print "ok"; else print "mid" }'
+}
 ln_watch() {
-	local f1=0 f2=0 s1=0 s2=0 r1=0 r2=0 n st old rx r
+	local f1=0 f2=0 s1=0 s2=0 r1=0 r2=0 t1=0 t2=0 l1=0 l2=0 n st old rx r tx t loss o lossy why
 	while :; do
 		if ln_enabled; then
 			for n in 1 2; do
@@ -340,9 +448,22 @@ ln_watch() {
 				elif [ "$r" -gt 0 ] && [ $((rx - r)) -gt 102400 ]; then :
 				else f=$((f + 1)); s=0; fi
 				eval "f$n=$f; s$n=$s; r$n=$rx"
-				old="$(ln_health "$n")"; st="$old"
+				eval "t=\$t$n"; tx="$(ln_tx "$n")"; eval "t$n=$tx"
+				[ "$t" -gt 0 ] && [ "$tx" -ge "$t" ] && [ "$(ln_health "$n")" = up ] && ln_autoup "$n" $((tx - t))
+				old="$(ln_health "$n")"; st="$old"; why=""
 				[ "$old" = up ] && [ "$f" -ge 3 ] && st=down
-				[ "$old" = down ] && [ "$s" -ge 5 ] && st=up
+				# a line that answers but loses many packets (owner 2026-11-29: Ahmed-DSL lost 10-60 % past
+				# its modem and its devices stayed on it): it counts as down while the other line is
+				# fine, and comes back after 3 minutes of 20 % or less
+				o=$((3 - n)); eval "lossy=\$l$n"
+				loss="$(ln_loss "$n")"
+				if [ "$old" = up ] && [ "$st" = up ] && [ "$loss" = bad ] && [ "$(ln_health "$o")" = up ] && [ "$(ln_loss "$o")" != bad ]; then
+					st=down; why=loss; eval "l$n=1"
+				fi
+				if [ "$old" = down ] && [ "$s" -ge 5 ]; then
+					if [ "$lossy" = 1 ]; then [ "$loss" = ok ] && { st=up; eval "l$n=0"; }
+					else st=up; fi
+				fi
 				if [ "$st" != "$old" ]; then
 					{ grep -v "^$n " "$LN_HEALTH" 2>/dev/null; echo "$n $st"; } > "$LN_HEALTH.new" && mv "$LN_HEALTH.new" "$LN_HEALTH"
 					ln_routes; ln_nft
@@ -350,7 +471,7 @@ ln_watch() {
 						# after the move: connections still on the line that went down (also those
 						# opened while it was being moved) start again on the other line
 						conntrack -D --mark "$( [ "$n" = 1 ] && echo $MARK1 || echo $MARK2 )/$MASK" >/dev/null 2>&1
-						hn_event line_down warn line="$n"
+						hn_event line_down warn line="$n" ${why:+reason="$why"}
 					else
 						hn_event line_up info line="$n"
 					fi
@@ -375,6 +496,8 @@ ln_renew_due() { # $1 line, $2 cycle_start: 0 when a new cycle starts today
 }
 ln_tick() {
 	ln_prepare
+	# the modems of the lines, every 10 minutes (homenet/modem; only lines with a login)
+	[ $(( $(date +%M | sed 's/^0//') % 10 )) = 5 ] && [ -x /usr/libexec/homenet/modem ] && ( /usr/libexec/homenet/modem tick ) </dev/null >/dev/null 2>&1 &
 	ln_enabled || return 0
 	hn_synced || return 0
 	local today n dev rx tx lrx ltx d cs bytes lvl p pct warn now
@@ -543,9 +666,51 @@ case "$1" in
 		uci set "lines.line$n.measured=1"
 		uci set "lines.line$n.measured_at=$(date +%s)"
 		[ "$n" = 1 ] && uci set lines.line1.shaper_single=1
-		uci commit lines; ln_shaper
+		uci commit lines
+		{ grep -v "^$n " "$LN_UPNOW" 2>/dev/null; } > "$LN_UPNOW.new"; mv "$LN_UPNOW.new" "$LN_UPNOW"
+		ln_shaper
 		echo "OK $k $(uci -q get "lines.line$n.up_kbit")" > "$f" ;;
 	tune-state) cat "$LN_RUN/tune-${2:-1}" 2>/dev/null || echo "ERR none" ;;
 	speedtest) ln_speedtest "$2" ;;
+	reconnect)
+		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
+		[ "$n" = 1 ] || ln_enabled || { echo "ERR not_enabled"; exit 0; }
+		ifc="$(ln_iface "$n")"
+		ubus call "network.interface.$ifc" status >/dev/null 2>&1 || { echo "ERR no_line"; exit 0; }
+		# in the background: the page gets its answer before the line goes down. With the modem as a
+		# router this renews the link to the modem; with PPPoE on this router it dials the company again
+		( ifdown "$ifc"; sleep 3; ifup "$ifc"; hn_event line_reconnect info line="$n" ) </dev/null >/dev/null 2>&1 &
+		echo "OK started" ;;
+	modem-open)
+		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
+		[ "$n" = 1 ] || ln_enabled || { echo "ERR not_enabled"; exit 0; }
+		# the modem is the line's gateway, a private address (a modem in bridge mode with PPPoE on
+		# the router has no page of its own here)
+		gw="$(ubus call "network.interface.$(ln_iface "$n")" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -1)"
+		case "$gw" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;; *) echo "ERR no_modem"; exit 0 ;; esac
+		# a modem whose http page answers without sending the browser to https is opened directly
+		# (the router routes to it); busybox nc here has no -w, so a timer stops it after 4 s
+		r="$LN_RUN/modem-probe"; : > "$r"
+		printf 'GET / HTTP/1.0\r\nHost: %s\r\n\r\n' "$gw" | nc "$gw" 80 > "$r" 2>/dev/null & np=$!
+		( sleep 4; kill "$np" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+		wait "$np" 2>/dev/null
+		if grep -q '^HTTP/' "$r" && ! grep -qi '^location: *https:' "$r"; then echo "OK direct http://$gw/"; exit 0; fi
+		command -v stunnel >/dev/null || { echo "ERR no_tool"; exit 0; }
+		lan="$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)"
+		[ -n "$lan" ] || { echo "ERR no_lan"; exit 0; }
+		port=$((8440 + n)); pidf="$LN_RUN/modem-$n.pid"; conf="$LN_RUN/modem-$n.conf"
+		[ -s "$pidf" ] && kill "$(cat "$pidf")" 2>/dev/null && sleep 1
+		# LAN address only (the wan and guest zones refuse input); TLS 1.0 and the legacy
+		# renegotiation the old modems need, nothing checked: the modem's certificate is its own
+		printf '%s\n' 'foreground = yes' 'syslog = no' 'setuid = nobody' 'setgid = nogroup' "[modem$n]" \
+			'client = yes' "accept = $lan:$port" "connect = $gw:443" 'verifyChain = no' \
+			'sslVersionMin = TLSv1' 'ciphers = ALL:@SECLEVEL=0' 'options = LEGACY_SERVER_CONNECT' \
+			'TIMEOUTidle = 300' > "$conf"
+		stunnel "$conf" </dev/null >/dev/null 2>&1 &
+		p=$!; echo "$p" > "$pidf"
+		sleep 1; kill -0 "$p" 2>/dev/null || { : > "$pidf"; echo "ERR failed"; exit 0; }
+		# closes by itself after 30 minutes (a newer open replaces this one and its timer)
+		( sleep 1800; [ "$(cat "$pidf" 2>/dev/null)" = "$p" ] && kill "$p" 2>/dev/null && : > "$pidf" ) </dev/null >/dev/null 2>&1 &
+		echo "OK port $port" ;;
 	*) echo "usage: lines enable|disable|apply|watch|tick|assign|renewed|calibrate|plan" >&2; exit 2 ;;
 esac

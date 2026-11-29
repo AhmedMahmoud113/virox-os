@@ -90,7 +90,7 @@ const api = {
 	filterUpdate: call('filter_update'),
 	wake: call('wake', [ 'id', 'mac' ]),
 	wakes: call('wakes'),
-	wakeAdd: call('wake_add', [ 'id', 'time', 'days', 'action' ]),
+	wakeAdd: call('wake_add', [ 'id', 'time', 'days', 'action', 'until' ]),
 	computers: call('computers'),
 	computerSet: call('computer_set', [ 'device', 'on' ]),
 	wakeRemove: call('wake_remove', [ 'id' ]),
@@ -142,6 +142,12 @@ const api = {
 	lineSpeedtest: rpc.declare({ object: 'virox.lines', method: 'speedtest', params: [ 'id' ] }),
 	lineTune: rpc.declare({ object: 'virox.lines', method: 'tune', params: [ 'id' ] }),
 	lineTuneState: rpc.declare({ object: 'virox.lines', method: 'tune_state', params: [ 'id' ] }),
+	lineModem: rpc.declare({ object: 'virox.lines', method: 'modem_open', params: [ 'id' ] }),
+	lineReconnect: rpc.declare({ object: 'virox.lines', method: 'reconnect', params: [ 'id' ] }),
+	modemLogin: rpc.declare({ object: 'virox.lines', method: 'modem_login', params: [ 'id', 'user', 'password' ] }),
+	modemForget: rpc.declare({ object: 'virox.lines', method: 'modem_forget', params: [ 'id' ] }),
+	modemRead: rpc.declare({ object: 'virox.lines', method: 'modem_read', params: [ 'id' ] }),
+	modemRestart: rpc.declare({ object: 'virox.lines', method: 'modem_restart', params: [ 'id' ] }),
 	lineRenewed: rpc.declare({ object: 'virox.lines', method: 'renewed', params: [ 'id' ] }),
 	lineCalibrate: rpc.declare({ object: 'virox.lines', method: 'calibrate', params: [ 'id', 'remaining_mb' ] }),
 	lineAssign: rpc.declare({ object: 'virox.lines', method: 'assign', params: [ 'target', 'line' ] }),
@@ -319,6 +325,17 @@ function errorText(code) {
 		too_slow: _('The measured speed is too low to adjust. Try again later.'),
 		no_dns: _('The test address could not be found. Check the internet.'),
 		not_enabled: _('The second line is off.'),
+		no_modem: _('This line has no modem page on the router side (the modem may be in bridge mode).'),
+		no_line: _('This line is not set up on this router.'),
+		modem_login_failed: _('The modem refused this user name or password. Type them again.'),
+		modem_locked: _('The modem stopped logins for a while after wrong passwords. Wait a few minutes, then try again.'),
+		modem_no_modem: _('The modem did not answer.'),
+		modem_no_login: _('Type the modem login first.'),
+		modem_read_failed: _('The modem answered, but its line could not be read.'),
+		modem_busy: _('The modem is being read now. Try again in a few seconds.'),
+		modem_restart_failed: _('The modem did not accept the restart.'),
+		modem_no_tool: _('The program that opens old modem pages is missing on this router. Update the router.'),
+		no_tool: _('The program that opens old modem pages is missing on this router. Update the router.'),
 		invalid_down_kbit: _('This speed is not allowed.'),
 		invalid_limit: _('This time or amount is not allowed.'),
 		invalid_line: _('Unknown line.'),
@@ -696,17 +713,32 @@ function seg(id, options, value) {
 function tabs(defs, first) {
 	const bar = E('div', { 'class': 'vx-seg vx-tabbar', 'role': 'tablist' });
 	const panes = E('div', { 'class': 'vx-tabpanes' });
+	// a pane given as a function is built the first time its tab shows (owner 2026-11-29: a page
+	// waited for the data of every tab before showing the first one)
+	const slots = defs.map(d => typeof d.pane == 'function' ? E('div', {}) : d.pane);
 	const show = (id, clicked) => {
-		defs.forEach((d, i) => { bar.children[i].setAttribute('aria-selected', String(d.id == id)); d.pane.hidden = d.id != id; });
+		defs.forEach((d, i) => {
+			bar.children[i].setAttribute('aria-selected', String(d.id == id));
+			if (d.id == id && typeof d.pane == 'function' && !slots[i].dataset.built) { slots[i].dataset.built = '1'; slots[i].appendChild(d.pane()); }
+			slots[i].hidden = d.id != id;
+		});
 		// the open tab goes into the address (#<tab>), which the pages read as the part to open: a
 		// redraw after an action, F5 or a shared link stay on it
 		if (clicked) history.replaceState(history.state, '', location.pathname + location.search + '#' + id);
 	};
-	defs.forEach(d => {
+	defs.forEach((d, i) => {
 		bar.appendChild(E('button', { 'type': 'button', 'role': 'tab', 'click': () => show(d.id, true) }, [ d.label ]));
-		panes.appendChild(d.pane);
+		panes.appendChild(slots[i]);
 	});
 	show(first || (defs[0] && defs[0].id));
+	// a menu part of this page (owner 2026-11-29: the parts open from the menu) changes #part only:
+	// show that tab without loading the page again; a tab set that was redrawn away lets go
+	const follow = () => {
+		if (!bar.isConnected) return window.removeEventListener('hashchange', follow);
+		const id = (location.hash || '').replace(/^#/, '');
+		if (defs.some(d => d.id == id)) show(id);
+	};
+	window.addEventListener('hashchange', follow);
 	return E('div', { 'class': 'vx-tabset' }, [ bar, panes ]);
 }
 

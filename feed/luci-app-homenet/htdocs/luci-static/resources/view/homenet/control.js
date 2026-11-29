@@ -278,6 +278,8 @@ return view.extend({
 		if (!data) return hn.failed();
 		this.data = data;
 		this.root = E('div', { 'class': 'vx-page vx-control' });
+		// a part opened from the menu (#times, #limits, #sites, #newdev)
+		window.addEventListener('hashchange', () => { this.section = null; this.draw(); });
 		this.draw();
 		return this.root;
 	},

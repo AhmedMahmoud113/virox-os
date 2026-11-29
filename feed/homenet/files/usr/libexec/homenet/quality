@@ -8,6 +8,11 @@
 #
 #   quality run      cron, every minute: one row per line
 #   quality show     the rows (for the API): "line epoch avg_ms max_ms jitter_ms loss_pct rx_kbit tx_kbit"
+#   quality buckets <seconds>
+#                    the same, already summed per bucket (for the API, 2026-11-29: the API summed
+#                    2880 rows in ucode, 2.8 s on the router; awk does it in a blink):
+#                    "line now epoch avg max jitter loss rx tx" (the last row) then
+#                    "line b start ping worst jitter loss rx tx" per bucket, "-" = not measured
 #
 # Lines: with two lines on (homenet-dualwan, lines.main.enabled) line 1 and 2 by their interfaces
 # (lines.lineN.iface, default wan / wan2), each pinged through its own device; otherwise line 1 =
@@ -77,5 +82,33 @@ case "$1" in
 			# "-" for a value that is not there
 			awk -F '\t' -v n="$n" '{ for (i = 2; i <= 7; i++) if ($i == "") $i = "-"; print n, $1, $2, $3, $4, $5, $6, $7 }' "$f"
 		done ;;
-	*) echo "usage: $0 run|show" >&2; exit 1 ;;
+	buckets)
+		size="${2:-1800}"; case "$size" in ''|*[!0-9]*) size=1800 ;; esac; [ "$size" -ge 60 ] || size=1800
+		# the rows change once a minute: a summary newer than every line file is read as it is
+		# (busybox awk sums the 2880 rows in about 0.8 s; the page asks every time it opens)
+		C="$Q/buckets-$size"
+		if [ -s "$C" ] && [ -z "$(find "$Q" -maxdepth 1 -name 'line*.tsv' -newer "$C" 2>/dev/null)" ]; then cat "$C"; exit 0; fi
+		for f in "$Q"/line*.tsv; do
+			[ -f "$f" ] || continue
+			n="${f##*/line}"; n="${n%.tsv}"
+			awk -F '\t' -v n="$n" -v size="$size" '
+				function d(x) { return x == "" ? "-" : x }
+				function r(x) { return int(x + 0.5) }
+				NF >= 5 {
+					t = $1 + 0; k = int(t / size) * size
+					if (!(k in N)) o[++m] = k
+					N[k]++; L[k] += $5
+					if ($2 != "") { OK[k]++; A[k] += $2; J[k] += ($4 == "" ? 0 : $4); if (!(k in MX) || $3 + 0 > MX[k] + 0) MX[k] = $3 }
+					if ($6 != "") { RN[k]++; RX[k] += $6; TX[k] += ($7 == "" ? 0 : $7) }
+					lt = $1; la = $2; lm = $3; lj = $4; ll = $5; lr = $6; lx = $7
+				}
+				END {
+					if (!m) exit
+					print n, "now", lt, d(la), d(lm), d(lj), ll, d(lr), d(lx)
+					for (i = 1; i <= m; i++) { k = o[i]
+						print n, "b", k, (OK[k] ? r(A[k] / OK[k]) : "-"), ((k in MX) ? MX[k] : "-"), (OK[k] ? r(J[k] / OK[k]) : "-"), r(L[k] / N[k]),
+							(RN[k] ? r(RX[k] / RN[k]) : "-"), (RN[k] ? r(TX[k] / RN[k]) : "-") }
+				}' "$f"
+		done > "$C.$$" && mv -f "$C.$$" "$C" && cat "$C" ;;
+	*) echo "usage: $0 run|show|buckets" >&2; exit 1 ;;
 esac
