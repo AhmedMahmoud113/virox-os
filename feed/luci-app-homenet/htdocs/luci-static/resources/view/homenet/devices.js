@@ -160,8 +160,9 @@ return view.extend({
 		const lim = d ? d.limit : (dv.devices.map(x => x.person == target ? x.person_limit : null).filter(x => x)[0] || null);
 		const kids = d ? (d.kids && !d.kids_via_person) : dv.devices.some(x => x.person == target && x.kids_via_person);
 		const tl = d ? d.time : null;
-		// the sheet in four short tabs instead of one long list (owner, 2026-11-19)
-		const tabsOf = { net: [], limits: [], protect: [], device: [] };
+		// the sheet in six short tabs (owner 2026-11-19: tabs, not one long list; 2026-11-29 with
+		// sitemap-proposed.md: overview, internet, limits, times, sites, more)
+		const tabsOf = { overview: [], net: [], limits: [], schedule: [], sites: [], more: [] };
 		const add = (g, el) => tabsOf[g].push(el);
 		const done = (r) => { if (r && r.result !== false) { ui.hideModal(); this.reload(); } };
 
@@ -200,7 +201,7 @@ return view.extend({
 			const nm = E('input', { 'id': 'vx-m-name', 'type': 'text', 'maxlength': '40', 'value': d.name || '' });
 			const ps = E('select', { 'id': 'vx-m-person' }, [ E('option', { 'value': '' }, [ _('Nobody') ]) ].concat(
 				people.map(x => E('option', { 'value': x.id, 'selected': d.person == x.id ? '' : null }, [ x.name ]))));
-			add('device', E('fieldset', {}, [
+			add('overview', E('fieldset', {}, [
 				E('legend', {}, [ _('Name', 'Virox') ]),
 				hn.field('vx-m-name', _('Name', 'Virox'), nm),
 				hn.field('vx-m-person', _('Belongs to'), ps),
@@ -210,7 +211,7 @@ return view.extend({
 			]));
 		} else {
 			const nm = E('input', { 'id': 'vx-m-pname', 'type': 'text', 'maxlength': '40', 'value': p.name });
-			add('device', E('fieldset', {}, [
+			add('overview', E('fieldset', {}, [
 				E('legend', {}, [ _('Name', 'Virox') ]),
 				hn.field('vx-m-pname', _('Name', 'Virox'), nm),
 				E('div', { 'class': 'vx-actions' }, [
@@ -312,8 +313,46 @@ return view.extend({
 			]) : ''
 		]));
 
+		// times without internet for this device or person (Control, Times shows them all)
+		{
+			const DAYS = hn.DAY_NAMES();
+			const box = E('div', {}, [ E('p', { 'class': 'vx-hint' }, [ _('Checking…') ]) ]);
+			const dayBoxes = E('div', { 'class': 'vx-days' }, DAYS.map((n, i) =>
+				E('label', { 'class': 'vx-check' }, [ E('input', { 'type': 'checkbox', 'value': i, 'checked': i <= 4 ? '' : null }), ' ', n ])));
+			const st = E('input', { 'id': 'vx-m-sst', 'type': 'time', 'value': '22:00', 'dir': 'ltr' });
+			const en = E('input', { 'id': 'vx-m-sen', 'type': 'time', 'value': '07:00', 'dir': 'ltr' });
+			const lb = E('input', { 'id': 'vx-m-slb', 'type': 'text', 'maxlength': '60', 'placeholder': _('For example: bedtime') });
+			const list = () => hn.api.schedules().then(r => {
+				const mine = ((r && r.schedules) || []).filter(s => s.target == target);
+				box.replaceChildren(mine.length ? E('ul', { 'class': 'vx-list' }, mine.map(s => E('li', {}, [
+					E('span', { 'class': 'vx-name vx-rows' }, [
+						E('strong', {}, [ s.label ? fmt.name(s.label) : fmt.sentence(_('From %s to %s'), [ fmt.ltr(s.start), fmt.ltr(s.end) ]) ]),
+						E('span', { 'class': 'vx-row-line' }, [ s.label ? fmt.sentence(_('From %s to %s'), [ fmt.ltr(s.start), fmt.ltr(s.end) ]) : '', s.label ? ' · ' : '',
+							s.days.split('').map(i => DAYS[+i]).join('، '), s.active ? [ ' ', hn.badge('warn', _('In force now')) ] : '' ])
+					]),
+					E('span', { 'class': 'vx-actions' }, [
+						E('button', { 'class': 'btn cbi-button small', 'click': () => hn.act(hn.api.scheduleEnable(s.id, !s.enabled), null).then(list) }, [ s.enabled ? _('Switch off') : _('Switch on') ]),
+						E('button', { 'class': 'btn cbi-button-negative small', 'click': () => hn.act(hn.api.scheduleRemove(s.id), _('Removed.')).then(list) }, [ _('Remove', 'Virox') ])
+					])
+				]))) : hn.empty(_('No schedule yet.')));
+			}).catch(() => box.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ])));
+			list();
+			add('schedule', E('fieldset', {}, [
+				E('legend', {}, [ _('Times') ]),
+				E('p', { 'class': 'vx-hint' }, [ _('No internet on the chosen days between the two times. An end before the start runs past midnight.') ]),
+				box,
+				E('h4', {}, [ _('New schedule') ]),
+				E('div', { 'class': 'vx-field' }, [ E('span', { 'class': 'vx-label' }, [ _('Days') ]), dayBoxes ]),
+				hn.field('vx-m-sst', _('From'), st), hn.field('vx-m-sen', _('To'), en), hn.field('vx-m-slb', _('Name (optional)'), lb),
+				E('button', { 'class': 'btn cbi-button-positive', 'click': () => {
+					const days = Array.from(dayBoxes.querySelectorAll('input:checked')).map(c => c.value).join('');
+					hn.act(hn.api.scheduleAdd(target, days, st.value, en.value, lb.value), _('Added.')).then(list);
+				} }, [ _('Add', 'Virox') ])
+			]));
+		}
+
 		// kids mode
-		add('protect', E('fieldset', {}, [
+		add('sites', E('fieldset', {}, [
 			E('legend', {}, [ _('Kids mode') ]),
 			E('p', { 'class': 'vx-hint' }, [ _('Safe search on Google, Bing and DuckDuckGo, YouTube in restricted mode, adult and kids-blocked sites closed, and the usual ways around the filter closed.') ]),
 			d && d.kids_via_person ? E('p', {}, [ _('On through the person.') ]) : E('button', {
@@ -339,7 +378,7 @@ return view.extend({
 							E('span', { 'class': 'vx-hint' }, [ fmt.sentence(_('From %s to %s'), [ fmt.ltr(s.first), fmt.ltr(s.last) ]) ]) ])
 					]))) : hn.empty(_('No site opened on this day.')));
 			});
-			add('protect', E('fieldset', {}, [
+			add('sites', E('fieldset', {}, [
 				E('legend', {}, [ _('Sites opened') ]),
 				E('p', { 'class': 'vx-hint' }, [ _('Names of the sites and apps this kids device opened, kept for 7 days. Only names, never what was seen.') ]),
 				box
@@ -360,7 +399,7 @@ return view.extend({
 				hn.badge(x.minutes >= 60 ? 'warn' : 'info', fmt.minutes(x.minutes))
 			]))) : hn.empty(_('Not used at night in the last 14 days.')));
 		}).catch(() => nbox.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ])));
-		add('protect', E('fieldset', {}, [
+		add('sites', E('fieldset', {}, [
 			E('legend', {}, [ _('Internet at night') ]),
 			E('p', { 'class': 'vx-hint' }, [ _('The minutes the internet was used between midnight and 6 in the morning, for the last 14 days. A minute counts only when something was really used, not a phone lying idle.') ]),
 			nbox
@@ -376,7 +415,7 @@ return view.extend({
 			[ m ? fmt.minutesText(m) : _('Until I remove it') ])));
 		const ldom = E('input', { 'id': 'vx-m-ldom', 'type': 'text', 'dir': 'ltr', 'placeholder': 'example.com' });
 		const running = (locks.site_locks || []).filter(l => l.target == target);
-		add('protect', E('fieldset', {}, [
+		add('sites', E('fieldset', {}, [
 			E('legend', {}, [ _('Lock sites and apps') ]),
 			running.length ? E('ul', { 'class': 'vx-list' }, running.map(l => E('li', {}, [
 				E('span', { 'class': 'vx-name' }, [ E('bdi', { 'dir': 'ltr' }, [ (l.sites || []).concat(l.domain ? [ l.domain ] : []).join(', ') ]),
@@ -399,7 +438,7 @@ return view.extend({
 				others.map(x => E('option', { 'value': x.id }, [ hn.deviceName(x) ]))));
 			const res = (rs.reservations || []).filter(r => (d.macs || []).some(m => m.mac == r.mac))[0];
 			const fip = E('input', { 'id': 'vx-m-ip', 'type': 'text', 'dir': 'ltr', 'value': res ? res.ip : '', 'placeholder': '192.168.1.50' });
-			add('device', E('fieldset', {}, [
+			add('overview', E('fieldset', {}, [
 				E('legend', {}, [ _('Device details') ]),
 				E('ul', { 'class': 'vx-list vx-macs' }, (d.macs || []).map(m => E('li', {}, [
 					E('dl', { 'class': 'vx-usage' }, [
@@ -407,7 +446,10 @@ return view.extend({
 						m.ip ? E('dt', {}, [ 'IP' ]) : '', m.ip ? E('dd', {}, [ fmt.ltr(m.ip) ]) : '',
 						m.hostname ? E('dt', {}, [ _('Name', 'Virox') ]) : '', m.hostname ? E('dd', {}, [ E('bdi', { 'dir': 'auto' }, [ m.hostname ]) ]) : ''
 					])
-				]))),
+				])))
+			]));
+			add('more', E('fieldset', {}, [
+				E('legend', {}, [ _('More') ]),
 				E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.wake(d.id, ''), _('Start signal sent.')) }, [ _('Switch on (Wake-on-LAN)') ]),
 				hn.field('vx-m-ip', _('Fixed address (empty = automatic)'), fip),
 				E('button', { 'class': 'btn cbi-button', 'click': () => {
@@ -421,7 +463,7 @@ return view.extend({
 					.then(y => y && hn.act(hn.api.merge(d.id, into.value), _('Joined.')).then(done)) }, [ _('Join') ])
 			]));
 			// an old card of a device that is gone (owner 2026-11-20)
-			add('device', hn.section(_('Remove from the list'), _('For a device that is gone. Its settings end with it; its usage stays in the totals as "Removed devices". If it connects again it comes back as a new device.'), [], [
+			add('more', hn.section(_('Remove from the list'), _('For a device that is gone. Its settings end with it; its usage stays in the totals as "Removed devices". If it connects again it comes back as a new device.'), [], [
 				E('button', { 'class': 'btn cbi-button-negative', 'click': () => hn.askConfirm(_('Remove this device from the list?'), _('Its block, limits and schedules end. Its usage stays in the totals.'), _('Remove', 'Virox'))
 					.then(y => y && hn.act(hn.api.deviceForget(d.id), _('Removed.')).then(() => { ui.hideModal(); hn.refresh(); })) }, [ _('Remove from the list') ])
 			], { 'class': 'vx-card vx-sec danger' }));
@@ -430,7 +472,7 @@ return view.extend({
 		const sheet = ui.showModal(name, [
 			E('button', { 'class': 'btn cbi-button small vx-sheet-close', 'aria-label': _('Close', 'Virox'), 'click': ui.hideModal }, [ '✕' ]),
 			E('div', { 'class': 'vx-more' }, [ hn.tabs([
-				[ 'net', _('Internet') ], [ 'limits', _('Limits') ], [ 'protect', _('Protection') ], [ 'device', d ? _('Device', 'Virox') : _('Person') ]
+				[ 'overview', _('Overview') ], [ 'net', _('Internet') ], [ 'limits', _('Limits') ], [ 'schedule', _('Times') ], [ 'sites', _('Sites') ], [ 'more', _('More') ]
 			].filter(t => tabsOf[t[0]].length).map(t => ({ id: t[0], label: t[1], pane: E('div', {}, tabsOf[t[0]]) }))) ]),
 			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, [ _('Close', 'Virox') ]) ])
 		]);
@@ -500,6 +542,10 @@ return view.extend({
 		if (!data) return hn.failed();
 		this.data = data;
 		this.root = E('div', { 'class': 'vx-page vx-devices' });
+		// "People" in the menu (#people, owner 2026-11-29); "Devices" there has no part
+		const part = () => { const h = (location.hash || '').replace(/^#/, ''); if (h == 'people' || h == '') { this.filter = h == 'people' ? 'people' : (this.filter == 'people' ? 'all' : this.filter); return true; } return false; };
+		part();
+		window.addEventListener('hashchange', () => { if (part()) this.draw(); });
 		this.draw();
 		// opened from the network map: #dev=<id> opens that device's sheet
 		const m = /^#dev=(d[0-9]+)$/.exec(location.hash || '');

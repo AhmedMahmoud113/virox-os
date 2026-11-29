@@ -14,6 +14,8 @@
 	const boardinfo = ubus.call('system', 'board');
 	const hostname = striptags(boardinfo?.hostname ?? '?');
 	const product = cursor().get('lg7200', 'product', 'name') ?? 'Virox';
+	// router or access point: the menu leaves out the parts an access point has not (owner 2026-11-29)
+	const unit_mode = cursor().get('lg7200', 'state', 'mode') == 'ap' ? 'ap' : 'router';
 	const page_path = length(ctx.path) > length(ctx.request_path) ? ctx.path : ctx.request_path;
 	const nopass = (getuid() == 0 && getspnam('root')?.pwdp === '');
 	const setup_url = dispatcher.build_url('admin/setup');
@@ -26,7 +28,7 @@
 {% endif %}
 <body
 	class="lang_{{ dispatcher.lang }} {{ node?.title ? ` - ${striptags(node.title)}` : '' }} {% if (ctx.authsession): %}logged-in{% endif %}"
-	data-page="{{ entityencode(join('-', page_path), true) }}"{% if (gate): %} hidden{% endif %}>
+	data-page="{{ entityencode(join('-', page_path), true) }}" data-vx-mode="{{ unit_mode }}"{% if (gate): %} hidden{% endif %}>
 
 	{% if (!blank_page): %}
 	<a class="skip-link" href="#maincontent">{{ _('Skip to content', 'Virox') }}</a>

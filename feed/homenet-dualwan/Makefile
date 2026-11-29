@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=homenet-dualwan
 PKG_VERSION:=0.9.0
-PKG_RELEASE:=13
+PKG_RELEASE:=17
 PKG_LICENSE:=LicenseRef-PolyForm-Noncommercial-1.0.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -12,7 +12,7 @@ define Package/homenet-dualwan
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Virox home network: two internet lines
-  DEPENDS:=+homenet +ip-full +kmod-sched-cake +kmod-sched-core +kmod-ifb +tc-tiny +conntrack +kmod-nft-core
+  DEPENDS:=+homenet +ip-full +kmod-sched-cake +kmod-sched-core +kmod-ifb +tc-tiny +conntrack +kmod-nft-core +stunnel
   PKGARCH:=all
 endef
 
@@ -33,16 +33,24 @@ define Package/homenet-dualwan/install
 	$(INSTALL_DIR) $(1)/usr/libexec/homenet $(1)/etc/init.d $(1)/etc/config $(1)/etc/hotplug.d/iface \
 		$(1)/usr/share/rpcd/ucode $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_BIN) ./files/usr/libexec/homenet/lines $(1)/usr/libexec/homenet/
+	$(INSTALL_BIN) ./files/usr/libexec/homenet/modem $(1)/usr/libexec/homenet/
 	$(INSTALL_BIN) ./files/etc/init.d/homenet-lines $(1)/etc/init.d/
 	$(INSTALL_CONF) ./files/etc/config/lines $(1)/etc/config/
 	$(INSTALL_DATA) ./files/etc/hotplug.d/iface/45-homenet-lines $(1)/etc/hotplug.d/iface/
 	$(INSTALL_DATA) ./files/usr/share/rpcd/ucode/virox-lines.uc $(1)/usr/share/rpcd/ucode/
 	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/homenet-dualwan.json $(1)/usr/share/rpcd/acl.d/
+	$(INSTALL_DIR) $(1)/etc/uci-defaults
+	$(INSTALL_BIN) ./files/etc/uci-defaults/45-homenet-stunnel $(1)/etc/uci-defaults/
+	$(INSTALL_DIR) $(1)/usr/share/homenet
+	$(INSTALL_DATA) ./files/usr/share/homenet/lines-pin.txt $(1)/usr/share/homenet/
 endef
 
 define Package/homenet-dualwan/postinst
 #!/bin/sh
-[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd reload
+# stunnel is only the modem page (lines modem-open starts it on request): its own service
+# (with a sample on localhost:6000) stays off
+if [ -n "$${IPKG_INSTROOT}" ]; then rm -f "$${IPKG_INSTROOT}"/etc/rc.d/S*stunnel "$${IPKG_INSTROOT}"/etc/rc.d/K*stunnel
+else /etc/init.d/stunnel disable 2>/dev/null; /etc/init.d/stunnel stop 2>/dev/null; /etc/init.d/rpcd reload; fi
 exit 0
 endef
 

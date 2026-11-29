@@ -1,11 +1,37 @@
-# Virox OS — firmware for the LG-7200 (Mercury GAPM-7200) router
+# Virox OS — OpenWrt firmware for the LG-7200 router (Mercury GAPM-7200, GAPD-7200)
 
-Firmware for the **Mercury GAPM-7200** dual-band router (sold as "LG-7200"), built on
-**OpenWrt 25.12**. It turns the router into a home router that anyone can run: who is connected, how
-much each device uses, internet time for children, two internet lines, access points, all from simple
-pages in English and Arabic.
+Firmware for the **LG-7200** dual-band routers (**Mercury GAPM-7200** and **Davolink GAPD-7200**),
+built on **OpenWrt 25.12**. It turns the router into a home router that anyone can run: who is
+connected, how much each device uses, internet time for children, two internet lines, access points,
+the DSL modem's line figures, all from simple pages in English and Arabic.
 
-> Status: release candidate (0.9.0-rc2), under hardware testing.
+**Download:** [all versions](https://github.com/AhmedMahmoud113/virox-os/releases) (take the newest;
+the file name says which board it is for) · **Install:** [docs/INSTALL.md](docs/INSTALL.md) ·
+**Back to the old software:** [docs/RECOVERY.md](docs/RECOVERY.md)
+
+> **Status: test versions (0.9.0 release candidates).** They run every day on real routers, but they
+> are still test versions: back up your router first ([docs/BACKUP.md](docs/BACKUP.md)) and keep the
+> way back ([docs/RECOVERY.md](docs/RECOVERY.md)) at hand.
+
+<div dir="rtl">
+
+## بالعربي
+
+**Virox OS** سوفتوير مجاني لراوتر **LG-7200** (الموديلين **GAPM-7200** و**GAPD-7200**) مبني على
+**OpenWrt**. بيخلّي الراوتر سهل لأي حد في البيت: مين متصل، وكل جهاز استهلك قد إيه، ومواعيد ووقت
+النت للأطفال، ووضع الأطفال وحظر المواقع، وخطين إنترنت مع بعض (زي خطين WE)، ونقاط وصول (أكسس)
+بتتظبط لوحدها، وقراءة أرقام خط التليفون من المودم. الصفحات بالعربي والإنجليزي.
+
+- **التحميل:** [كل النسخ](https://github.com/AhmedMahmoud113/virox-os/releases) — خد أحدث نسخة، واسم
+  الملف بيقول هي لأنهي موديل (بص على الستيكر اللي تحت الراوتر).
+- **التسطيب:** [docs/INSTALL.md](docs/INSTALL.md) — واعمل نسخة احتياطية الأول: [docs/BACKUP.md](docs/BACKUP.md).
+- **الرجوع للسوفتوير القديم:** [docs/RECOVERY.md](docs/RECOVERY.md).
+- **تنبيه:** دي نسخ تجريبية، شغالة كل يوم على راوترات حقيقية، لكن اعمل نسخة احتياطية قبل التسطيب.
+
+كلمات البحث: سوفتوير راوتر LG-7200، تحديث راوتر LG 7200، OpenWrt LG7200، راوتر WE، التحكم في
+النت للأطفال، معرفة استهلاك كل جهاز، دمج خطين إنترنت، تقوية الواي فاي بأكسس.
+
+</div>
 
 ## Which routers?
 
@@ -50,9 +76,13 @@ supported.
   shows another figure, type it in and the count goes on from it.
 - **Control**: off schedules, daily time, limits, kids mode, house filter, new devices (allow, or ask
   first).
-- **Internet**: one or two lines (the second on port LAN 4), failover, both lines together, borrowing;
-  **low ping for games and calls** (one tap measures and shapes the line) and the ping, jitter and
-  loss of each line over the day.
+- **Internet**: one or two lines (the second on port LAN 4), failover (also when a line loses packets),
+  both lines together (a single download over both lines, while YouTube, Facebook and Cloudflare
+  sites stay on one), borrowing, reconnect a line; **low ping for games and calls** (the upload
+  follows the line by itself) and the ping, jitter and loss of each line over the day.
+- **The DSL modem**: its page opens from the router even when browsers refuse its old security; with
+  the modem login the router reads the telephone line (sync speed, noise margin, attenuation, errors)
+  every 10 minutes and can restart the modem (ZTE ZXHN H168N, the modem of WE Egypt).
 - **Wi-Fi**: one name for both bands, hide each network on its own, a guest network with its own
   speed and an automatic switch-off, a password per person, a QR code and a printable card for every
   network; phones move to the better band or access point.
@@ -91,6 +121,6 @@ the two looks, the fonts) keep their own licences. Details: [LICENSE.md](LICENSE
 ## Keywords
 
 LG-7200 firmware, LG7200 OpenWrt, LG 7200 router, Mercury GAPM-7200, GAPM7200, mercury gapm7200
-openwrt, MT7621 router firmware, MT7615, Breed recovery, OpenWrt 25.12, home router parental control,
-data usage per device, internet package counter, dual WAN, two internet lines, low ping games and
-calls, WE Egypt router.
+openwrt, Davolink GAPD-7200, GAPD7200 OpenWrt, IPQ4018, MT7621 router firmware, MT7615, Breed recovery,
+OpenWrt 25.12, home router parental control, data usage per device, internet package counter, dual WAN,
+two internet lines, load balancing, low ping games and calls, ZTE H168N DSL line stats, WE Egypt router.

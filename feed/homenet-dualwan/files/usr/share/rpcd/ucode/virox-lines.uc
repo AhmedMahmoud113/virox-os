@@ -14,10 +14,17 @@
 //                borrow {target, minutes, mb}             the other line, limited, ends by itself
 //                end {target}                             end both / borrowing of a target
 //                speedtest {id}                           download speed of one line (X3)
+//                reconnect {id}                           the line down and up again (no router restart)
+//                modem_login {id, user, password}         the modem's own login, kept to read its line
+//                modem_forget {id}                        remove it
+//                modem_read {id}                          read the modem now (about 5 s)
+//                modem_restart {id}                       restart the modem (back in 3-5 minutes)
+//                modem_open {id}                          the line's modem page for 30 minutes:
+//                                                         { port } on this router, or { url } direct
 
 'use strict';
 
-import { readfile, popen } from 'fs';
+import { readfile, writefile, popen, unlink, chmod } from 'fs';
 import { cursor } from 'uci';
 
 const CMD = '/usr/libexec/homenet/lines';
@@ -49,6 +56,30 @@ function shaped(iface) {
 	return n > 0;
 }
 
+// the reading of a line's modem (homenet/modem): the telephone line as the modem sees it
+const MODEM = '/usr/libexec/homenet/modem';
+function modem_info(id) {
+	const fd = popen(`${MODEM} show ${+id} 2>/dev/null`);
+	const kv = {};
+	for (let l in split(fd?.read('all') ?? '', '\n')) {
+		const i = index(l, ' ');
+		if (i > 0) kv[substr(l, 0, i)] = substr(l, i + 1);
+	}
+	fd?.close();
+	const num = k => kv[k] != null && match(kv[k], /^-?[0-9]+$/) ? +kv[k] : null;
+	const tenth = k => num(k) != null ? num(k) / 10.0 : null;
+	return {
+		login: kv.login == '1', state: kv.state ?? 'none', time: num('time'),
+		status: kv.Status ?? null, mode: kv.Module_type ?? null, profile: kv.CurrentProfile ?? null,
+		down_kbit: num('Downstream_current_rate'), up_kbit: num('Upstream_current_rate'),
+		down_max_kbit: num('Downstream_max_rate'), up_max_kbit: num('Upstream_max_rate'),
+		snr_down: tenth('Downstream_noise_margin'), snr_up: tenth('Upstream_noise_margin'),
+		attn_down: tenth('Downstream_attenuation'), attn_up: tenth('Upstream_attenuation'),
+		crc_down: num('DownCrc_errors'), crc_up: num('UpCrc_errors'), fec: num('Fec_errors'),
+		retrains: num('Link_retrain'), up_seconds: num('Showtime_start')
+	};
+}
+
 const lines = {
 	status: {
 		call: function() {
@@ -57,6 +88,12 @@ const lines = {
 			for (let l in split(readfile(`${RUN}/health`) ?? '', '\n')) {
 				const f = split(l, ' ');
 				if (length(f) == 2) health[f[0]] = f[1];
+			}
+			// the upload the line follows now (lines ln_autoup), per line
+			const upnow = {};
+			for (let l in split(readfile(`${RUN}/up-now`) ?? '', '\n')) {
+				const f = split(l, ' ');
+				if (length(f) >= 2) upnow[f[0]] = +f[1];
 			}
 			const usage = {};
 			for (let f in tsv(`${RUN}/usage.tsv`) ?? []) usage[f[0]] = { cycle_start: f[1], used: +f[2] };
@@ -79,6 +116,8 @@ const lines = {
 					up: (health[`${id}`] ?? 'up') == 'up',
 					package_mb: +(s.package_mb ?? 0), renew_day: +(s.renew_day ?? 1), warn: +(s.warn ?? 80),
 					up_kbit: +(s.up_kbit ?? 30000), down_kbit: +(s.down_kbit ?? 30000),
+					up_now_kbit: upnow[`${id}`] ?? null, auto_up: s.auto_up != '0', shape_down: s.shape_down == '1',
+					modem: modem_info(id),
 					// the line is shaped now (cake on its device): games and calls go first
 					shaping: shaped(s.iface ?? (id == 1 ? 'wan' : 'wan2')),
 					// a measured speed ("Measure and adjust"), not the 30 Mbit default, and when
@@ -142,7 +181,7 @@ const lines = {
 				if (!match(a.colour, /^#[0-9a-fA-F]{6}$/)) return { result: false, error: 'invalid_colour' };
 				c.set('lines', s, 'colour', a.colour);
 			}
-			for (let k in [ [ 'package_mb', 0, 10485760 ], [ 'renew_day', 1, 31 ], [ 'warn', 50, 99 ], [ 'up_kbit', 1000, 10000000 ], [ 'down_kbit', 1000, 10000000 ] ]) {
+			for (let k in [ [ 'package_mb', 0, 10485760 ], [ 'renew_day', 1, 31 ], [ 'warn', 50, 99 ], [ 'up_kbit', 256, 10000000 ], [ 'down_kbit', 1000, 10000000 ] ]) {
 				const v = a[k[0]];
 				if (v == null) continue;
 				if (!match(`${v}`, /^[0-9]+$/) || +v < k[1] || +v > k[2]) return { result: false, error: `invalid_${k[0]}` };
@@ -251,6 +290,85 @@ const lines = {
 			if (m) return { state: 'done', down_kbit: +m[1], up_kbit: +m[2] };
 			const e = match(out, /^ERR ([a-z_]+)/);
 			return { state: e && e[1] == 'none' ? 'none' : 'failed', error: e ? e[1] : 'failed' };
+		}
+	},
+
+	// the settings page of the line's modem (owner 2026-11-29: the ISP modems speak only TLS 1.0,
+	// which browsers refuse); the page opens http://<this router>:<port>/ or the url
+	// the modem's own login (owner 2026-11-29): written by the router only, never sent back
+	modem_login: {
+		args: { id: 0, user: '', password: '' },
+		call: function(req) {
+			const a = req.args;
+			if (!valid_line(a.id)) return { result: false, error: 'invalid_line' };
+			const u = `${a.user ?? ''}`, p = `${a.password ?? ''}`;
+			if (!length(u) || length(u) > 64 || length(p) > 128 || match(u + p, /[\t\n\r]/)) return { result: false, error: 'invalid_login' };
+			const f = `/etc/homenet/data/modem-${+a.id}.login`;
+			writefile(f, ''); chmod(f, 0600); writefile(f, `${u}\t${p}\n`);
+			unlink(`${RUN}/modem-${+a.id}.state`);
+			const fd = popen(`${MODEM} read ${+a.id} 2>/dev/null`);
+			const out = trim(fd?.read('all') ?? ''); fd?.close();
+			if (out == 'OK') return { result: true, modem: modem_info(a.id) };
+			const e = match(out, /^ERR ([a-z_]+)/);
+			return { result: false, error: e ? `modem_${e[1]}` : 'failed' };
+		}
+	},
+	modem_forget: {
+		args: { id: 0 },
+		call: function(req) {
+			if (!valid_line(req.args.id)) return { result: false, error: 'invalid_line' };
+			const fd = popen(`${MODEM} forget ${+req.args.id} 2>/dev/null`); fd?.read('all'); fd?.close();
+			return { result: true };
+		}
+	},
+	modem_read: {
+		args: { id: 0 },
+		call: function(req) {
+			if (!valid_line(req.args.id)) return { result: false, error: 'invalid_line' };
+			const fd = popen(`${MODEM} read ${+req.args.id} 2>/dev/null`);
+			const out = trim(fd?.read('all') ?? ''); fd?.close();
+			if (out == 'OK') return { result: true, modem: modem_info(req.args.id) };
+			const e = match(out, /^ERR ([a-z_]+)/);
+			return { result: false, error: e ? `modem_${e[1]}` : 'failed' };
+		}
+	},
+
+	modem_restart: {
+		args: { id: 0 },
+		call: function(req) {
+			if (!valid_line(req.args.id)) return { result: false, error: 'invalid_line' };
+			const fd = popen(`${MODEM} restart ${+req.args.id} 2>/dev/null`);
+			const out = trim(fd?.read('all') ?? ''); fd?.close();
+			if (out == 'OK') return { result: true };
+			const e = match(out, /^ERR ([a-z_]+)/);
+			return { result: false, error: e ? `modem_${e[1]}` : 'failed' };
+		}
+	},
+
+	reconnect: {
+		args: { id: 0 },
+		call: function(req) {
+			if (!valid_line(req.args.id)) return { result: false, error: 'invalid_line' };
+			const fd = popen(`${CMD} reconnect ${+req.args.id} 2>/dev/null`);
+			const out = trim(fd?.read('all') ?? ''); fd?.close();
+			if (out == 'OK started') return { result: true };
+			const e = match(out, /^ERR ([a-z_]+)/);
+			return { result: false, error: e ? e[1] : 'failed' };
+		}
+	},
+
+	modem_open: {
+		args: { id: 0 },
+		call: function(req) {
+			if (!valid_line(req.args.id)) return { result: false, error: 'invalid_line' };
+			const fd = popen(`${CMD} modem-open ${+req.args.id} 2>/dev/null`);
+			const out = trim(fd?.read('all') ?? ''); fd?.close();
+			let m = match(out, /^OK port ([0-9]+)$/);
+			if (m) return { result: true, port: +m[1], minutes: 30 };
+			m = match(out, /^OK direct (http:\/\/[0-9.]+\/)$/);
+			if (m) return { result: true, url: m[1] };
+			const e = match(out, /^ERR ([a-z_]+)/);
+			return { result: false, error: e ? e[1] : 'failed' };
 		}
 	},
 

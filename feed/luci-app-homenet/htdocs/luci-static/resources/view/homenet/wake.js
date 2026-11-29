@@ -22,7 +22,7 @@ return view.extend({
 		const comps = (cp.computers || []).slice().sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
 		const others = (cp.others || []).slice().sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
 		// a Virox program whose computer the router does not know yet (no MAC seen since a restart)
-		const loose = pcs.filter(p => !comps.some(c => c.pc == p.id));
+		const loose = pcs.filter(p => !comps.some(c => c.pc == p.id) && (p.seen || p.online));
 		this.pcById = {};
 		pcs.forEach(p => { this.pcById[p.id] = p; });
 		return E('div', { 'class': 'vx-page vx-wake' }, [
@@ -89,35 +89,53 @@ return view.extend({
 			rows.length ? rows : [ hn.empty(_('No computer found yet. Add one below.')) ]);
 	},
 
-	// at a time on chosen days: switch on, shut down or sleep
+	// at a time on chosen days: switch on, shut down or sleep; or a period (owner 2026-11-29): asleep
+	// or off from a time until a time, switched on again at the end
 	timesSection(comps, wakes) {
 		const ACT = [ [ 'wake', _('Switch on') ], [ 'shutdown', _('Shut down') ], [ 'sleep', _('Sleep') ] ];
+		const WHAT = [ [ 'sleep-period', _('Asleep from … until …') ], [ 'shutdown-period', _('Off from … until …') ],
+			[ 'wake', _('Switch on at a time') ], [ 'shutdown', _('Shut down at a time') ], [ 'sleep', _('Sleep at a time') ] ];
 		const actWord = a => (ACT.filter(x => x[0] == (a || 'wake'))[0] || ACT[0])[1];
 		const nameOf = id => { const c = comps.filter(x => x.device == id)[0]; return c ? (c.name || id) : id; };
 		const pick = E('select', { 'id': 'vx-w-dev' }, comps.map(c => E('option', { 'value': c.device }, [ c.name || c.device ])));
-		const act = E('select', { 'id': 'vx-w-act' }, ACT.map(a => E('option', { 'value': a[0] }, [ a[1] ])));
-		const time = E('input', { 'id': 'vx-w-time', 'type': 'time', 'value': '07:00', 'dir': 'ltr' });
+		const act = E('select', { 'id': 'vx-w-act' }, WHAT.map(a => E('option', { 'value': a[0] }, [ a[1] ])));
+		const time = E('input', { 'id': 'vx-w-time', 'type': 'time', 'value': '23:00', 'dir': 'ltr' });
+		const until = E('input', { 'id': 'vx-w-until', 'type': 'time', 'value': '07:00', 'dir': 'ltr' });
+		const untilRow = hn.field('vx-w-until', _('Until'), until, _('The computer is switched on again at this time (the next morning when it is earlier). Switching on needs a cable and Wake-on-LAN.'));
+		const period = () => /-period$/.test(act.value);
+		const show = () => { untilRow.style.display = period() ? '' : 'none'; };
+		act.addEventListener('change', show);
+		show();
 		const days = hn.DAY_NAMES().map((n, i) => {
 			const b = E('button', { 'type': 'button', 'class': 'vx-chip', 'aria-pressed': i <= 4 ? 'true' : 'false',
 				'click': () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') == 'true' ? 'false' : 'true') }, [ n ]);
 			b.dataset.day = String(i);
 			return b;
 		});
-		const list = wakes.map(w => hn.row(fmt.name(nameOf(w.device)),
-			E('span', {}, [ actWord(w.action), ' ', fmt.ltr(w.time), ' ', w.days.split('').map(i => hn.DAY_NAMES()[+i]).join('، ') ]),
-			E('button', { 'class': 'btn cbi-button-negative small', 'click': () => hn.act(hn.api.wakeRemove(w.id), _('Removed.')).then(r => this.after(r)) }, [ _('Remove', 'Virox') ])));
+		const dayList = d => d.split('').map(i => hn.DAY_NAMES()[+i]).join('، ');
+		// a period shows once: its first half (group == its own id) with the time it ends
+		const list = wakes.filter(w => !w.group || w.group == w.id).map(w => {
+			const end = w.group ? wakes.filter(x => x.group == w.group && x.id != w.id)[0] : null;
+			const what = end
+				? fmt.sentence(w.action == 'sleep' ? _('Asleep from %s until %s') : _('Off from %s until %s'), [ fmt.ltr(w.time), fmt.ltr(end.time) ])
+				: [ actWord(w.action), ' ', fmt.ltr(w.time) ];
+			return hn.row(fmt.name(nameOf(w.device)), E('span', {}, [].concat(what, [ ' · ', dayList(w.days) ])),
+				E('button', { 'class': 'btn cbi-button-negative small', 'click': () => hn.act(hn.api.wakeRemove(w.id), _('Removed.')).then(r => this.after(r)) }, [ _('Remove', 'Virox') ]));
+		});
 		if (!comps.length)
 			return hn.section(_('At a time'), _('For example: switch the office computer on every working day at 7:00 and put it to sleep at 23:00.'), list.length ? list : [ hn.empty(_('Add a computer first.')) ]);
-		return hn.section(_('At a time'), _('For example: switch the office computer on every working day at 7:00 and put it to sleep at 23:00.'), [
+		return hn.section(_('At a time'), _('For example: the office computer asleep every night from 23:00 until 7:00, or off on Friday.'), [
 			hn.field('vx-w-dev', _('Computer'), pick),
 			hn.field('vx-w-act', _('What'), act),
 			hn.field('vx-w-time', _('Time'), time),
+			untilRow,
 			hn.row(_('Days'), '', E('div', { 'class': 'vx-chips' }, days)),
 			...list
 		], [ E('button', { 'class': 'btn cbi-button-positive', 'click': () => {
 			const d = days.filter(b => b.getAttribute('aria-pressed') == 'true').map(b => b.dataset.day).join('');
 			if (!d) return hn.notify(_('Choose at least one day.'), 'warning');
-			hn.act(hn.api.wakeAdd(pick.value, time.value, d, act.value), _('Saved.')).then(r => this.after(r));
+			const p = period();
+			hn.act(hn.api.wakeAdd(pick.value, time.value, d, p ? act.value.replace('-period', '') : act.value, p ? until.value : ''), _('Saved.')).then(r => this.after(r));
 		} }, [ _('Add', 'Virox') ]) ]);
 	},
 

@@ -1,0 +1,160 @@
+#!/bin/sh
+# SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+# The modem of each internet line (owner 2026-11-29: "add the modem to the system"): the router
+# signs in to the modem page with the login the admin gave once, reads the state of the telephone
+# line (sync speed, noise margin, attenuation, CRC and FEC errors, resyncs) and signs out again.
+# Made on the ZTE ZXHN H168N V3.1 of the WE lines (TLS 1.0 only: through stunnel, as the modem
+# page of lines modem-open; HTTP over busybox nc).
+#
+#   modem set <1|2> <user> <password>   keep the login (RAM-safe: $HN_DATA/modem-<n>.login, 600)
+#   modem forget <1|2>                  remove the login and the last reading
+#   modem read <1|2>                    sign in, read, sign out: OK | ERR <code>
+#   modem restart <1|2>                 sign in and restart the modem (its Reboot button): OK | ERR <code>
+#                                        (no_login, no_modem, no_tool, login_failed, locked, read_failed)
+#   modem tick                          every 10 minutes from lines tick: every line with a login
+#   modem show <1|2>                    the last reading, "key value" lines (for the API)
+#
+# A wrong login is not tried again until the login is changed (the modem locks out after a few
+# wrong ones). The modem allows one signed-in user: a reading signs out an admin who is on the
+# modem page at that second.
+. /usr/lib/homenet/common.sh
+hn_prepare || exit 1
+RUN="$HN_RUN/lines"; mkdir -p "$RUN"
+ln_iface() { uci -q get "lines.line$1.iface" || { [ "$1" = 1 ] && echo wan || echo wan2; }; }
+
+login_file() { echo "$HN_DATA/modem-$1.login"; }
+gateway() {
+	local g
+	g="$(ubus call "network.interface.$(ln_iface "$1")" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -1)"
+	case "$g" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo "$g" ;; esac
+}
+
+# one HTTP/1.0 request through the local tunnel: <port> <method> <path> <cookie> [body]; the
+# whole answer (headers and body) on stdout; nc is stopped after 10 s
+http() {
+	local port="$1" method="$2" path="$3" cookie="$4" body="$5" out="$RUN/modem.http.$$" np
+	{
+		printf '%s %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n' "$method" "$path"
+		[ -n "$cookie" ] && printf 'Cookie: %s\r\n' "$cookie"
+		if [ "$method" = POST ]; then
+			printf 'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n' "${#body}"
+		fi
+		printf '\r\n'
+		[ "$method" = POST ] && printf '%s' "$body"
+		# busybox nc stops reading when its input ends: keep it open until the modem has answered
+		# and closed (it sent the headers and then, a moment later, the body of a Lua page)
+		sleep 4
+	} | nc 127.0.0.1 "$port" > "$out" 2>/dev/null & np=$!
+	( sleep 10; kill "$np" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+	wait "$np" 2>/dev/null
+	cat "$out" 2>/dev/null; : > "$out"; rm -f "$out"
+}
+# the cookies an answer sets, joined for the next request (name=value; name=value)
+cookies() { sed -n 's/^[Ss]et-[Cc]ookie: *\([^;]*\).*/\1/p' | tr -d '\r' | awk 'NF { printf "%s%s", s, $0; s = "; " }'; }
+# old cookies with the new ones over them, one value per name (the modem sends a new SID twice
+# after the login; sending the old one too ended in "SessionTimeout", 2026-11-29)
+merge() { printf '%s; %s' "$1" "$2" | tr ';' '\n' | sed 's/^ *//' | awk -F '=' 'NF { v[$1] = $0; if (!($1 in o)) { o[$1] = ++n; k[n] = $1 } }
+	END { for (i = 1; i <= n; i++) printf "%s%s", (i > 1 ? "; " : ""), v[k[i]] }'; }
+urlenc() { printf '%s' "$1" | awk 'BEGIN { for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i }
+	{ for (i = 1; i <= length($0); i++) { c = substr($0, i, 1); if (c ~ /[A-Za-z0-9._~-]/) printf "%s", c; else printf "%%%02X", ord[c] } }'; }
+
+# start the local tunnel to the line's modem and sign in: sets port, pid, ck (the session cookies)
+# and ans (the answer to the login); ERR line on stdout and return 1 when it cannot
+sign_in() {
+	local n="$1" lf gw conf user pass page tok sha st
+	lf="$(login_file "$n")"
+	[ -s "$lf" ] || { echo "ERR no_login"; return 1; }
+	[ "$(cat "$RUN/modem-$n.state" 2>/dev/null)" = login_failed ] && [ "$RUN/modem-$n.state" -nt "$lf" ] && { echo "ERR login_failed"; return 1; }
+	gw="$(gateway "$n")"; [ -n "$gw" ] || { echo "ERR no_modem"; return 1; }
+	command -v stunnel >/dev/null || { echo "ERR no_tool"; return 1; }
+	user="$(cut -f1 "$lf")"; pass="$(cut -f2- "$lf")"
+	port=$((8450 + n)); conf="$RUN/modem-read-$n.conf"
+	printf '%s\n' 'foreground = yes' 'syslog = no' 'setuid = nobody' 'setgid = nogroup' "[modemread$n]" \
+		'client = yes' "accept = 127.0.0.1:$port" "connect = $gw:443" 'verifyChain = no' \
+		'sslVersionMin = TLSv1' 'ciphers = ALL:@SECLEVEL=0' 'options = LEGACY_SERVER_CONNECT' 'TIMEOUTidle = 30' > "$conf"
+	stunnel "$conf" </dev/null >/dev/null 2>&1 & pid=$!
+	sleep 1
+	page="$(http "$port" GET / "")"
+	ck="$(echo "$page" | cookies)"
+	tok="$(http "$port" GET "/function_module/login_module/login_page/logintoken_lua.lua?_=$(date +%s)000" "$ck" | tr -d '\r' | sed -n '/^$/,$p' | sed 's/<[^>]*>//g' | tr -d ' \n')"
+	[ -n "$tok" ] || { kill "$pid" 2>/dev/null; echo "ERR no_modem"; return 1; }
+	sha="$(printf '%s%s' "$pass" "$tok" | sha256sum | cut -d' ' -f1)"
+	ans="$(http "$port" POST / "$ck" "Username=$(urlenc "$user")&Password=$sha&Frm_Logintoken=&action=login&captchaCode=")"
+	st="$(echo "$ans" | cookies)"; [ -n "$st" ] && ck="$(merge "$ck" "$st")"
+	if ! echo "$ans" | grep -q 'LogOff()'; then
+		kill "$pid" 2>/dev/null
+		if echo "$ans" | grep -qi 'DiaplayLockTime = "[1-9]'; then echo locked > "$RUN/modem-$n.state"; echo "ERR locked"
+		else echo login_failed > "$RUN/modem-$n.state"; echo "ERR login_failed"; fi
+		return 1
+	fi
+	http "$port" GET / "$ck" >/dev/null
+	return 0
+}
+
+# restart the modem with its own Reboot button (Management, Device management): the page gives
+# a session token for its requests; the modem comes back in about 3 to 5 minutes
+restart_modem() {
+	local n="$1" port pid ck ans page tok out
+	sign_in "$n" || return 0
+	page="$(http "$port" GET "/getpage.lua?pid=123&nextpage=ManagDiag_DeviceManag_t.lp&Menu3Location=0&_=$(date +%s)000" "$ck" | tr -d '\r')"
+	# _sessionTmpToken = "\x34\x37..." (each character as \xHH)
+	tok="$(printf "$(echo "$page" | sed -n 's/.*_sessionTmpToken = "\([^"]*\)".*/\1/p' | tail -1)")"
+	[ -n "$tok" ] || { http "$port" POST / "$ck" "IF_LogOff=1&IF_LanguageSwitch=" >/dev/null; kill "$pid" 2>/dev/null; echo "ERR read_failed"; return 0; }
+	out="$(http "$port" POST "/common_page/deviceManag_lua.lua" "$ck" "IF_ACTION=Restart&Btn_restart=Reboot&_sessionTOKEN=$tok")"
+	kill "$pid" 2>/dev/null
+	if echo "$out" | grep -q '<IF_ERRORSTR>SUCC</IF_ERRORSTR>'; then
+		hn_event modem_restart info line="$n"
+		echo OK
+	else echo "ERR restart_failed"; fi
+}
+
+read_line() {
+	local n="$1" lf gw port conf pid user pass ck page tok sha ans xml st
+	sign_in "$n" || return 0
+	# the DSL status page first (the modem serves its data only after its page was opened: 404
+	# otherwise), then the line; then sign out (one user at a time)
+	http "$port" GET "/getpage.lua?pid=123&nextpage=Internet_AdminInternetStatus_DSL_t.lp&Menu3Location=0&_=$(date +%s)000" "$ck" >/dev/null
+	xml="$(http "$port" GET "/common_page/internet_dsl_interface_lua.lua?_=$(date +%s)000" "$ck" | tr -d '\r' | sed -n '/^$/,$p')"
+	http "$port" POST / "$ck" "IF_LogOff=1&IF_LanguageSwitch=" >/dev/null
+	kill "$pid" 2>/dev/null
+	if ! echo "$xml" | grep -q '<OBJ_DSLINTERFACE_ID>'; then
+		# a login page again: the login was refused; a wait counter: the modem locked the login
+		if echo "$ans$xml" | grep -qi 'login_error_waittime\|DiaplayLockTime = "[1-9]'; then echo locked > "$RUN/modem-$n.state"; echo "ERR locked"
+		elif echo "$ans$xml" | grep -q 'Frm_Username'; then echo login_failed > "$RUN/modem-$n.state"; echo "ERR login_failed"
+		else echo read_failed > "$RUN/modem-$n.state"; echo "ERR read_failed"; fi
+		return 0
+	fi
+	# ParaName / ParaValue pairs -> "name value"
+	echo "$xml" | awk '{ gsub(/<ParaName>/, "\n<ParaName>"); print }' | sed -n 's/^<ParaName>\([^<]*\)<\/ParaName><ParaValue>\([^<]*\)<\/ParaValue>.*/\1 \2/p' > "$RUN/modem-$n.new"
+	echo "time $(date +%s)" >> "$RUN/modem-$n.new"
+	mv -f "$RUN/modem-$n.new" "$RUN/modem-$n.read"
+	echo ok > "$RUN/modem-$n.state"
+	echo OK
+}
+
+case "$1" in
+	set)
+		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
+		[ -n "$3" ] || { echo "ERR invalid_login"; exit 0; }
+		lf="$(login_file "$n")"; umask 077
+		printf '%s\t%s\n' "$3" "$4" > "$lf.new" && mv -f "$lf.new" "$lf"
+		rm -f "$RUN/modem-$n.state"
+		echo OK ;;
+	forget)
+		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
+		rm -f "$(login_file "$n")" "$RUN/modem-$n.read" "$RUN/modem-$n.state"; echo OK ;;
+	read)
+		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
+		exec 7>"$RUN/modem-$n.lock"; flock -n 7 || { echo "ERR busy"; exit 0; }
+		read_line "$n" ;;
+	restart)
+		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
+		exec 7>"$RUN/modem-$n.lock"; flock -n 7 || { echo "ERR busy"; exit 0; }
+		restart_modem "$n" ;;
+	tick)
+		for n in 1 2; do [ -s "$(login_file "$n")" ] && "$0" read "$n" >/dev/null 2>&1; done ;;
+	show)
+		n="$2"; cat "$RUN/modem-$n.read" 2>/dev/null; echo "state $(cat "$RUN/modem-$n.state" 2>/dev/null || echo none)"
+		[ -s "$(login_file "$n")" ] && echo "login 1" || echo "login 0" ;;
+	*) echo "usage: modem set|forget|read|restart|tick|show" >&2; exit 2 ;;
+esac

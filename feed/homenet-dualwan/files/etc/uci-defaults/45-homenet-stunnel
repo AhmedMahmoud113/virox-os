@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+# stunnel is only used by homenet/lines (the modem page) and homenet/modem (reading the modem),
+# which start their own short-lived copies. Its own service ships with a sample tunnel on
+# localhost:6000: removed, and the service off (the image build enables every service after the
+# package scripts ran, so this runs at the first boot, before stunnel would start).
+[ -f /etc/config/stunnel ] && {
+	uci -q delete stunnel.dummy
+	uci -q commit stunnel
+}
+[ -x /etc/init.d/stunnel ] && /etc/init.d/stunnel disable 2>/dev/null
+exit 0

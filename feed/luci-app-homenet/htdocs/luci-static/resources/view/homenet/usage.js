@@ -11,7 +11,7 @@
 
 return view.extend({
 	load() {
-		return Promise.all([ hn.api.usage(), hn.api.devices(), hn.api.people().catch(() => ({ people: [] })) ]).catch(() => null);
+		return Promise.all([ hn.api.usage(), hn.api.devices(), hn.api.people().catch(() => ({ people: [] })), hn.api.lines().catch(() => null) ]).catch(() => null);
 	},
 
 	packageCard(us) {
@@ -40,6 +40,35 @@ return view.extend({
 				E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.packageCalibrate(hn.mbFromGb(rem.value)), _('Saved.')).then(r => r && r.result !== false && hn.refresh()) }, [ _('Save') ])
 			]));
 		return hn.card(_('Package'), body);
+	},
+
+	// two lines (sitemap-proposed.md, owner 2026-11-29): the package of each line, and its correction
+	// with the company figure, here only (the Internet page keeps the line's settings)
+	linesCard(ls) {
+		const card = l => {
+			const pkg = l.package_mb * fmt.MB, used = l.used_mb * fmt.MB;
+			const pct = l.package_mb ? Math.min(100, Math.round(l.used_mb * 100 / l.package_mb)) : 0;
+			const rem = E('input', { 'type': 'number', 'lang': 'en', 'inputmode': 'decimal', 'min': '0', 'step': '0.1', 'dir': 'ltr', 'aria-label': _('Remaining at the company (GB)') });
+			const fc = l.days_left != null && l.package_mb && !l.used_up ? new Date(Date.now() + l.days_left * 864e5) : null;
+			return E('div', { 'class': 'vx-line-use' }, [
+				E('h4', { 'class': 'vx-line-title' }, [ E('span', { 'class': 'vx-dot', 'style': 'background:' + (l.colour || '#2563eb') }), fmt.name(hn.lineName(l)) ]),
+				l.package_mb ? E('div', {}, [
+					E('p', { 'class': 'vx-big' }, [ fmt.leftOf(Math.max(0, pkg - used), pkg) ]),
+					E('div', { 'class': 'vx-meter', 'role': 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(pct) }, [
+						E('div', { 'class': 'vx-meter-fill' + (pct >= 100 ? ' full' : (pct >= (l.warn || 80) ? ' warn' : '')), 'style': 'inline-size:%d%%'.format(pct) }) ]),
+					E('p', {}, [ fmt.usedOf(used, pkg) ]),
+					fc ? E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('At this rate it ends on %s'), [ fmt.date(Math.round(fc / 1000)) ]) ]) : '',
+					E('details', {}, [
+						E('summary', {}, [ _('The provider shows a different amount left?') ]),
+						E('p', { 'class': 'vx-hint' }, [ _('Copy the figure the company shows; the router continues from it.') ]),
+						E('div', { 'class': 'vx-inline' }, [ rem,
+							E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.lineCalibrate(l.id, hn.mbFromGb(rem.value) || 0), _('Saved.')).then(r => r && r.result !== false && hn.refresh()) }, [ _('Save') ]) ])
+					])
+				]) : E('p', {}, [ fmt.sentence(_('Used since the last renewal: %s'), [ fmt.bytes(used) ]), ' ',
+					E('a', { 'href': L.url('admin/internet') + '#lines' }, [ _('Set the package size') ]) ])
+			]);
+		};
+		return hn.card(_('Per line'), [ E('div', { 'class': 'vx-lines-use' }, ls.lines.map(card)) ]);
 	},
 
 	tiles(us) {
@@ -77,7 +106,7 @@ return view.extend({
 	},
 
 	// who used what this cycle: one bar per device (and the router itself, guests, unknown)
-	whoCard(dv, pp) {
+	whoCard(dv, pp, part) {
 		const rows = dv.devices.map(d => ({ name: fmt.name(hn.deviceName(d)), online: d.online, cycle: d.usage.cycle_up + d.usage.cycle_down }));
 		const router = dv.router, unk = dv.unknown, gst = dv.guest;
 		if (router && (router.cycle_up + router.cycle_down) > 0)
@@ -97,11 +126,13 @@ return view.extend({
 			E('span', { 'class': 'vx-topbar-track', 'aria-hidden': 'true' }, [ E('i', { 'style': 'inline-size:%.1f%%'.format(r.cycle * 100 / max) }) ]),
 			E('b', {}, [ fmt.bytes(r.cycle), ' ', E('span', { 'class': 'vx-hint' }, [ fmt.percent(r.cycle * 100 / total) ]) ])
 		]);
+		// one part of the tabs below (owner 2026-11-29): by device, or by person
+		if (part == 'people')
+			return E('section', { 'class': 'vx-card' }, [
+				people.length ? E('div', { 'class': 'vx-topbars' }, people.map(p => bar({ name: fmt.name(p.name), cycle: p.cycle, special: true })))
+					: hn.empty(_('No people yet. Group devices under a person on the Devices page.')) ]);
 		return E('section', { 'class': 'vx-card' }, [
-			E('h3', { 'class': 'vx-card-title' }, [ _('By device') ]),
 			shown.length ? E('div', { 'class': 'vx-topbars' }, shown.map(bar)) : hn.empty(_('No usage in this cycle yet.')),
-			people.length ? E('h3', {}, [ _('People') ]) : '',
-			people.length ? E('div', { 'class': 'vx-topbars' }, people.map(p => bar({ name: fmt.name(p.name), cycle: p.cycle, special: true }))) : '',
 			E('p', { 'class': 'vx-hint' }, [ _('"The router itself" is its own traffic (clock, name lookups, updates). "Unknown" is traffic that could not be given to a device.') ])
 		]);
 	},
@@ -208,11 +239,19 @@ return view.extend({
 	render(data) {
 		hn.page(this);
 		if (!data) return hn.failed();
-		const [ us, dv, pp ] = data;
+		const [ us, dv, pp, ls ] = data;
+		const two = ls && ls.enabled && (ls.lines || []).length > 1;
 		return E('div', { 'class': 'vx-page vx-usage-page' }, [
 			E('h1', {}, [ _('Usage') ]),
 			E('p', { 'class': 'vx-sub' }, [ _('How much the house used, day by day and device by device, against the package.') ]),
-			this.tiles(us), this.rangeCard(dv, pp, us), this.daysCard(us), this.whoCard(dv, pp), this.packageCard(us)
+			this.tiles(us),
+			// who used what this cycle, in tabs (sitemap-proposed.md): by device, by person, by line
+			hn.tabs([
+				{ id: 'devices', label: _('By device'), pane: () => this.whoCard(dv, pp, 'devices') },
+				{ id: 'people', label: _('By person'), pane: () => this.whoCard(dv, pp, 'people') },
+				{ id: 'lines', label: two ? _('By line') : _('Package'), pane: () => two ? this.linesCard(ls) : this.packageCard(us) }
+			], [ 'devices', 'people', 'lines' ].indexOf((location.hash || '').slice(1)) >= 0 ? location.hash.slice(1) : null),
+			this.rangeCard(dv, pp, us), this.daysCard(us)
 		]);
 	},
 
