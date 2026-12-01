@@ -148,6 +148,149 @@ function channels(list, s) {
 	};
 }
 
+// The main router in the 5 GHz plan (2026-12-01 on the main router: 3 access points on 44, 52 and
+// 60 at 40 MHz, and the main router on its automatic choice at 80 MHz, 36-48, so on top of the
+// first access point). With 40 MHz channels the access points start at 44: the main router takes
+// 36 at 40 MHz. Only while its channel is automatic or set by this plan (lg7200_planned); a channel
+// the owner chose is kept. Back to automatic at 80 MHz when the plan is wide again.
+function main_plan(c, list) {
+	if (mesh_on(c)) return;
+	let dev = null;
+	c.foreach('wireless', 'wifi-device', d => { if (d.band == '5g' && dev == null) dev = d; });
+	if (dev == null) return;
+	const mine = dev.lg7200_planned == '1', ch = dev.channel ?? 'auto';
+	if (!mine && ch != 'auto') return;
+	const narrow = length(list) + 1 > 2;
+	const want = narrow ? { ch: '36', ht: 'VHT40' } : { ch: 'auto', ht: 'VHT80' };
+	if (ch == want.ch && (dev.htmode ?? '') == want.ht && mine == narrow) return;
+	c.set('wireless', dev['.name'], 'channel', want.ch);
+	c.set('wireless', dev['.name'], 'htmode', want.ht);
+	if (narrow) c.set('wireless', dev['.name'], 'lg7200_planned', '1'); else c.delete('wireless', dev['.name'], 'lg7200_planned');
+	c.commit('wireless');
+	sh(`(sleep 2; wifi reload ${dev['.name']}) >/dev/null 2>&1 &`);
+}
+
+// Arrange the channels (owner 2026-12-01: "a button that sets the channels by itself for anyone with
+// more than one access point"; the main router and AP 3 had shared channel 1 while they heard each
+// other at -58 dBm, and AP 2 and AP 3, which do not hear each other at all, were apart).
+// chan_plan asks every online unit to list the 2.4 GHz networks it hears (the sync answer carries
+// "chanscan"; each access point answers with chan_report, the main router with apctl
+// chan-scan-local). chan_plan_status then gives 1, 6 and 11 so that units sharing a channel hear
+// each other as little as possible, with the neighbours' networks on each channel counted less, and
+// applies it at once (the access points take "now" in their channels). Any number of units.
+const CHP = `${RUN}/chanplan.json`, CHP_WAIT = 150, CHP_NOW = 900;
+function chp_read() { return json(readfile(CHP) ?? 'null'); }
+function chp_write(s) { mkdir('/tmp/homenet'); mkdir(RUN); writefile(CHP, sprintf('%J', s)); }
+function radio_2g(c) { let r = null; c.foreach('wireless', 'wifi-device', d => { if (d.band == '2g' && r == null) r = d['.name']; }); return r; }
+function main_ch2(c) {
+	const r = radio_2g(c);
+	const m = match(sh(`iw dev 2>/dev/null | awk '$1 == "channel" { print $2 }' | while read -r ch; do [ "$ch" -le 14 ] && echo "$ch" && break; done`), /^([0-9]+)$/);
+	return m ? +m[1] : (r ? +(c.get('wireless', r, 'channel') ?? 0) : 0);
+}
+function range(n) { const r = []; for (let i = 0; i < n; i++) push(r, i); return r; }
+function ch_of(freq) { return freq == 2484 ? 14 : int((freq - 2407) / 5); }
+function plan_compute(c, st) {
+	const list = aps();
+	const units = [ 'main' ];
+	for (let a in list) push(units, a['.name']);
+	const rep = st.reports ?? {};
+	const owner = {};                      // bssid -> unit
+	for (let u in units) for (let b in (rep[u]?.own ?? [])) owner[b] = u;
+	const n = length(units), w = [], ext = [];
+	for (let i = 0; i < n; i++) { w[i] = []; for (let j = 0; j < n; j++) w[i][j] = 0; ext[i] = { '1': 0, '6': 0, '11': 0 }; }
+	const idx = {}; for (let i = 0; i < n; i++) idx[units[i]] = i;
+	for (let i = 0; i < n; i++)
+		for (let h in (rep[units[i]]?.heard ?? [])) {
+			const s = (100 + (+h.signal)) > 0 ? 100 + (+h.signal) : 0, o = owner[h.bssid];
+			if (o != null) { if (o != units[i]) { const j = idx[o]; if (s > w[i][j]) { w[i][j] = s; } if (s > w[j][i]) w[j][i] = s; } continue; }
+			// a neighbour's network: counted on every one of 1 / 6 / 11 it overlaps, at a quarter
+			const fc = ch_of(+h.freq);
+			for (let ch in [ 1, 6, 11 ]) if (fc - ch < 5 && ch - fc < 5) ext[i][`${ch}`] += s / 4;
+		}
+	// a unit nobody heard and that did not answer keeps its channel
+	const cur = [], known = [];
+	for (let i = 0; i < n; i++) {
+		cur[i] = units[i] == 'main' ? main_ch2(c) : +(c.get('apctl', units[i], 'channel2') ?? 0);
+		let k = rep[units[i]] != null;
+		for (let j = 0; j < n; j++) if (w[i][j] > 0) k = true;
+		known[i] = k;
+	}
+	const CH = [ 1, 6, 11 ];
+	const cost = (a) => {
+		let t = 0;
+		for (let i = 0; i < n; i++) {
+			if (!known[i]) continue;
+			t += ext[i][`${a[i]}`];
+			// a change must win clearly: two scans a minute apart differ by a few dB, and pressing the
+			// button twice moved every unit (2026-12-01); 5 = one neighbour heard at -80 dBm
+			if (a[i] != cur[i]) t += 5;
+			for (let j = i + 1; j < n; j++) if (known[j] && a[i] == a[j]) t += w[i][j];
+		}
+		return t;
+	};
+	let best = null, bestc = 1e12;
+	const a = [];
+	for (let i = 0; i < n; i++) a[i] = (cur[i] in CH) ? cur[i] : 1;
+	if (n <= 9) {
+		let total = 1; for (let i = 0; i < n; i++) total *= 3;
+		for (let k = 0; k < total; k++) {
+			let x = k;
+			for (let i = 0; i < n; i++) { if (known[i]) a[i] = CH[x % 3]; x = int(x / 3); }
+			const cc = cost(a);
+			if (cc < bestc) { bestc = cc; best = slice(a); }
+		}
+	} else {
+		// many units: one at a time, the most heard first, each on its cheapest channel
+		const order = sort(filter(range(n), i => known[i]), (p, q) => { let sp = 0, sq = 0; for (let j = 0; j < n; j++) { sp += w[p][j]; sq += w[q][j]; } return sq - sp; });
+		for (let i in order) {
+			let bc = 1e12, bch = a[i];
+			for (let ch in CH) { a[i] = ch; const cc = cost(a); if (cc < bc) { bc = cc; bch = ch; } }
+			a[i] = bch;
+		}
+		best = a;
+	}
+	const out = [];
+	for (let i = 0; i < n; i++) {
+		let near = null, ns = 0;
+		for (let j = 0; j < n; j++) if (j != i && best[j] == best[i] && w[i][j] > ns) { ns = w[i][j]; near = units[j]; }
+		push(out, { id: units[i], name: units[i] == 'main' ? null : (c.get('apctl', units[i], 'name') ?? units[i]),
+			old: cur[i] || null, ch: known[i] ? best[i] : (cur[i] || null), measured: rep[units[i]] != null, known: known[i],
+			shares_with: near, shares_signal: near ? ns - 100 : null });
+	}
+	return out;
+}
+function plan_apply(c, plan) {
+	let main_changed = false;
+	for (let p in plan) {
+		if (!p.known || !p.ch) continue;
+		if (p.id == 'main') {
+			const r = radio_2g(c);
+			if (r && `${c.get('wireless', r, 'channel')}` != `${p.ch}`) { c.set('wireless', r, 'channel', `${p.ch}`); main_changed = true; }
+		} else c.set('apctl', p.id, 'channel2', `${p.ch}`);
+	}
+	c.commit('apctl');
+	if (main_changed) { c.commit('wireless'); sh(`(sleep 2; wifi reload ${shq(radio_2g(c))}) >/dev/null 2>&1 &`); }
+}
+function chp_tick(c) {
+	const st = chp_read();
+	if (!st || st.state != 'scanning') return st;
+	const now = time();
+	const main_rep = json(readfile(`${RUN}/chanscan-main.json`) ?? 'null');
+	if (main_rep && main_rep.scan == st.token) { if (!st.reports) st.reports = {}; st.reports.main = { own: main_rep.own ?? [], heard: main_rep.heard ?? [] }; }
+	const waiting = filter(st.expect ?? [], id => !st.reports?.[id]);
+	if (!(st.reports?.main && !length(waiting)) && now - st.started < CHP_WAIT) return st;
+	if (!st.reports?.main && !length(keys(st.reports ?? {}))) { st.state = 'failed'; st.error = 'no_scan'; chp_write(st); return st; }
+	st.plan = plan_compute(c, st);
+	st.missing = waiting;
+	plan_apply(c, st.plan);
+	st.state = 'done'; st.applied = now;
+	// what each unit heard, kept apart for a diagnosis (not in the status: it is large)
+	writefile(`${RUN}/chanplan-heard.json`, sprintf("%J", st.reports));
+	delete st.reports;
+	chp_write(st);
+	return st;
+}
+
 // the Wi-Fi settings every access point copies from the main router (home networks only)
 function wifi_config(c) {
 	let base = null, b5 = null, key = null, enc = null;
@@ -557,6 +700,7 @@ const apctl = {
 				c.set('apctl', a.id, 'update', '0'); c.commit('apctl');
 			}
 			const list = aps(), me = filter(list, x => x['.name'] == a.id)[0];
+			main_plan(c, list);
 			// Y2 on access points: the same guest network, carried to this router's guest bridge
 			const guest = c.get('homenet', 'guest', 'enabled') == '1'
 				? { enabled: true, ssid: c.get('homenet', 'guest', 'ssid') ?? '', key: c.get('homenet', 'guest', 'key') ?? '', band: c.get('homenet', 'guest', 'band') ?? '2g', hidden: c.get('homenet', 'guest', 'hidden') == '1', vni: 7373 } : { enabled: false };
@@ -567,7 +711,62 @@ const apctl = {
 			// update all: from this router (one download for the house); the unit still checks the
 			// signature and the sha256 with its own keys
 			if (in_roll && lan_ip()) ans.install_url = `http://${lan_ip()}/virox-update`;
+			// Arrange the channels: a scan while it collects, the new plan at once for 15 minutes after
+			const cp = chp_tick(c);
+			if (cp && cp.state == 'scanning' && !cp.reports?.[a.id]) ans.chanscan = cp.token;
+			if (cp && cp.state == 'done' && time() - cp.applied < CHP_NOW) ans.channels.now = true;
 			return ans;
+		}
+	},
+
+	// an access point's list of the 2.4 GHz networks it hears (Arrange the channels); checked like sync
+	chan_report: {
+		args: { id: '', token: '', scan: '', own: [], heard: [] },
+		call: function(req) {
+			const c = cursor(), a = req.args;
+			if (!match(a.id ?? '', /^ap[0-9]+$/)) return { result: false, error: 'unknown_ap' };
+			if (!same(a.token, c.get('apctl', a.id, 'token'))) return { result: false, error: 'unknown_ap' };
+			const st = chp_read();
+			if (!st || st.state != 'scanning' || !same(a.scan, st.token)) return { result: false, error: 'not_scanning' };
+			const mac = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+			const own = filter(type(a.own) == 'array' ? a.own : [], b => type(b) == 'string' && match(lc(b), mac));
+			const heard = [];
+			for (let h in slice(type(a.heard) == 'array' ? a.heard : [], 0, 200))
+				if (type(h) == 'object' && match(lc(h.bssid ?? ''), mac) && +h.freq > 2400 && +h.freq < 2500)
+					push(heard, { bssid: lc(h.bssid), freq: +h.freq, signal: +h.signal });
+			if (!st.reports) st.reports = {};
+			st.reports[a.id] = { own: map(slice(own, 0, 8), lc), heard: heard };
+			chp_write(st);
+			chp_tick(c);
+			return { result: true };
+		}
+	},
+
+	// Arrange the channels (admin): measure from every unit, then the plan; chan_plan_status follows it
+	chan_plan: {
+		call: function() {
+			if (!is_main()) return { result: false, error: 'not_main' };
+			const c = cursor(), now = time();
+			const old = chp_read();
+			if (old && old.state == 'scanning' && now - old.started < CHP_WAIT + 30) return { result: false, error: 'busy' };
+			if (mesh_on(c)) return { result: false, error: 'mesh_on' };
+			const expect = [];
+			for (let a in aps()) { const s = status_of(a['.name']); if (s && now - (s.seen ?? 0) < 180) push(expect, a['.name']); }
+			if (!length(aps())) return { result: false, error: 'no_aps' };
+			const token = rnd(8);
+			unlink(`${RUN}/chanscan-main.json`);
+			chp_write({ state: 'scanning', token: token, started: now, expect: expect, reports: {} });
+			sh(`${AGENT} chan-scan-local ${shq(token)} >/dev/null 2>&1 &`);
+			return { result: true, expect: length(expect), wait: CHP_WAIT };
+		}
+	},
+	chan_plan_status: {
+		call: function() {
+			const st = chp_tick(cursor());
+			if (!st) return { state: 'none' };
+			return { state: st.state, started: st.started, applied: st.applied ?? null, error: st.error ?? null,
+				waiting: st.state == 'scanning' ? length(filter(st.expect ?? [], id => !st.reports?.[id])) : 0,
+				plan: st.plan ?? [], missing: st.missing ?? [] };
 		}
 	},
 

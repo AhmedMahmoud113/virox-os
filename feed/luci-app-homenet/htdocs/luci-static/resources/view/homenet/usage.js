@@ -65,7 +65,12 @@ return view.extend({
 							E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.lineCalibrate(l.id, hn.mbFromGb(rem.value) || 0), _('Saved.')).then(r => r && r.result !== false && hn.refresh()) }, [ _('Save') ]) ])
 					])
 				]) : E('p', {}, [ fmt.sentence(_('Used since the last renewal: %s'), [ fmt.bytes(used) ]), ' ',
-					E('a', { 'href': L.url('admin/internet') + '#lines' }, [ _('Set the package size') ]) ])
+					E('a', { 'href': L.url('admin/internet') + '#lines' }, [ _('Set the package size') ]) ]),
+				// the cycle from its renewal day, and the one before (owner 2026-12-01)
+				l.cycle_start ? E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('Since %s (renews on day %s)'), [ fmt.date(l.cycle_start), fmt.ltr(String(l.renew_day || 1)) ]) ]) : '',
+				l.prev && (l.prev.used_mb || l.prev.complete) ? E('p', {}, [
+					fmt.sentence(_('Last cycle: %s (%s to %s)'), [ fmt.bytes(l.prev.used_mb * fmt.MB), fmt.date(l.prev.start), fmt.date(l.prev.end) ]),
+					l.prev.complete ? '' : E('span', { 'class': 'vx-hint' }, [ ' ', fmt.sentence(_('Counted from %s only, when the router started counting.'), [ fmt.date(l.prev.from) ]) ]) ]) : ''
 			]);
 		};
 		return hn.card(_('Per line'), [ E('div', { 'class': 'vx-lines-use' }, ls.lines.map(card)) ]);
@@ -249,7 +254,9 @@ return view.extend({
 			hn.tabs([
 				{ id: 'devices', label: _('By device'), pane: () => this.whoCard(dv, pp, 'devices') },
 				{ id: 'people', label: _('By person'), pane: () => this.whoCard(dv, pp, 'people') },
-				{ id: 'lines', label: two ? _('By line') : _('Package'), pane: () => two ? this.linesCard(ls) : this.packageCard(us) }
+				// one line: the house package and the line's own cycle (owner 2026-12-01)
+				{ id: 'lines', label: two ? _('By line') : _('Package'), pane: () => two ? this.linesCard(ls)
+					: E('div', {}, [ this.packageCard(us), ls && (ls.lines || []).length ? this.linesCard(Object.assign({}, ls, { lines: ls.lines.slice(0, 1) })) : '' ]) }
 			], [ 'devices', 'people', 'lines' ].indexOf((location.hash || '').slice(1)) >= 0 ? location.hash.slice(1) : null),
 			this.rangeCard(dv, pp, us), this.daysCard(us)
 		]);

@@ -2,5 +2,11 @@
 # B9: a line came up or went down: its routing table and the line sets follow.
 case "$INTERFACE" in wan|wan2) ;; *) exit 0 ;; esac
 case "$ACTION" in ifup|ifdown|ifupdate) ;; *) exit 0 ;; esac
+# a line that dials itself (PPPoE) and its modem's fixed address share one port: each new dial
+# attempt takes that address off the port (2026-12-01), so it is put back (lines access-apply)
+if [ "$ACTION" != ifupdate ] && [ -n "$(uci -q get "network.${INTERFACE}_modem")" ]; then
+	( sleep 2; a="$(uci -q get "network.${INTERFACE}_modem.ipaddr")"
+	  ip -4 addr show 2>/dev/null | grep -q "inet $a/" || ifup "${INTERFACE}_modem" ) </dev/null >/dev/null 2>&1 &
+fi
 [ "$(uci -q get lines.main.enabled)" = 1 ] || exit 0
 /usr/libexec/homenet/lines apply >/dev/null 2>&1 &

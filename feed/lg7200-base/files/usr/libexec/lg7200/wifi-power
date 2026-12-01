@@ -56,11 +56,34 @@ _radio() {
 	fi
 }
 
+# 5 GHz only for a good signal (owner 2026-12-01: "a phone stays on a weak 5 GHz and does not move
+# to 2.4"): a 5 GHz network refuses to take a device it hears under lg7200.wifi.min_5g (default
+# -72 dBm), so the device joins the same name on 2.4 GHz; one already on 5 GHz that moves away is
+# sent to 2.4 or to a nearer unit by usteer (802.11v, without a drop). 2.4 GHz takes every device.
+# hostapd.sh reads these two options from the radio (wifi-device), not from the network.
+_steer() {
+	local s="$1" band min
+	band="$(uci -q get wireless.$s.band)"
+	min="$(uci -q get lg7200.wifi.min_5g || echo -72)"
+	if [ "$band" = 5g ] && [ "$min" != 0 ] && ! has_client "$s"; then
+		[ "$(uci -q get wireless.$s.rssi_reject_assoc_rssi)" = "$min" ] || uci set wireless.$s.rssi_reject_assoc_rssi="$min"
+		[ "$(uci -q get wireless.$s.rssi_reject_assoc_timeout)" = 30 ] || uci set wireless.$s.rssi_reject_assoc_timeout=30
+	else
+		[ -z "$(uci -q get wireless.$s.rssi_reject_assoc_rssi)" ] || uci -q delete wireless.$s.rssi_reject_assoc_rssi
+		[ -z "$(uci -q get wireless.$s.rssi_reject_assoc_timeout)" ] || uci -q delete wireless.$s.rssi_reject_assoc_timeout
+	fi
+}
+
 apply() {
 	[ -f /etc/config/wireless ] || return 0
 	country=US
 	config_load wireless
 	config_foreach _radio wifi-device
+	config_foreach _steer wifi-device
+	# set on the networks by the first version of this (2026-12-01), where hostapd never read them
+	for s in $(uci -q show wireless | sed -n "s/^wireless\.\([^.]*\)\.rssi_reject_assoc_[a-z]*=.*/\1/p" | sort -u); do
+		[ "$(uci -q get wireless.$s)" = wifi-iface ] && { uci -q delete wireless.$s.rssi_reject_assoc_rssi; uci -q delete wireless.$s.rssi_reject_assoc_timeout; }
+	done
 	if [ -n "$(uci -q changes wireless)" ]; then
 		uci commit wireless
 		[ "${1:-}" = reload ] && wifi reload >/dev/null 2>&1

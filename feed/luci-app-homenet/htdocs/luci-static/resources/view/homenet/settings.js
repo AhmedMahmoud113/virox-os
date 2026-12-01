@@ -86,6 +86,36 @@ return view.extend({
 
 	// the telephone line as the line's modem sees it (homenet/modem, read every 10 minutes with the
 	// modem's own login): sync speed, noise margin, attenuation, errors, resyncs (owner 2026-11-29)
+	// how the line connects (owner 2026-12-01): the modem as the router (automatic), or this router
+	// dials the company itself with the line's user name and password (PPPoE) while the modem
+	// only passes the line through (bridge mode). The password is never shown or sent back.
+	accessPart(l, id, done) {
+		const a = l.access || {};
+		const kind = hn.seg('vx-l%d-acc'.format(id), [ [ 'dhcp', _('The modem connects (automatic)') ], [ 'pppoe', _('This router connects (PPPoE)') ] ], a.proto == 'pppoe' ? 'pppoe' : 'dhcp');
+		const user = E('input', { 'type': 'text', 'dir': 'ltr', 'maxlength': '128', 'autocomplete': 'off', 'value': a.username || '', 'aria-label': _('Internet user name') });
+		const pass = E('input', { 'type': 'password', 'dir': 'ltr', 'maxlength': '128', 'autocomplete': 'new-password',
+			'placeholder': a.proto == 'pppoe' ? _('Unchanged') : '', 'aria-label': _('Internet password') });
+		const login = E('div', {}, [
+			hn.row(_('Internet user name'), _('From the internet company, with its ending (for example @tedata.net.eg).'), user),
+			hn.row(_('Internet password'), '', pass) ]);
+		const show = () => { login.style.display = kind.value() == 'pppoe' ? '' : 'none'; };
+		kind.el.addEventListener('click', () => setTimeout(show, 0));
+		show();
+		return E('details', { 'class': 'vx-fold' }, [
+			E('summary', {}, [ _('How this line connects') ]),
+			E('p', { 'class': 'vx-hint' }, [ _('Automatic: the modem connects to the company and this router takes the internet from it. PPPoE: put the modem in bridge mode first, then this router connects with the user name and password of the line; games and calls go through one router instead of two. The line stops for a few seconds when you save.') ]),
+			hn.row(_('Connection'), '', kind.el),
+			login,
+			a.proto == 'pppoe' && !a.modem_ip ? E('p', { 'class': 'vx-warn-text' }, [ _('The address of this modem is not known, so the router cannot read it in bridge mode.') ]) : '',
+			E('div', { 'class': 'vx-actions' }, [ E('button', { 'class': 'btn cbi-button-positive', 'click': () => {
+				const pr = kind.value();
+				if (pr == 'pppoe' && (!user.value.trim() || (a.proto != 'pppoe' && !pass.value))) { hn.notify(_('Type the user name and password of the line.'), 'warning'); return; }
+				hn.askConfirm(_('Change how this line connects?'), _('The internet on this line stops for a few seconds. If it does not come back, choose Automatic again.'), _('Save'))
+					.then(y => y && hn.act(hn.api.lineAccess(id, pr, pr == 'pppoe' ? user.value.trim() : '', pr == 'pppoe' ? pass.value : ''), _('Saved. The line connects again in a few seconds.')).then(() => hn.refresh(15000)));
+			} }, [ _('Save') ]) ])
+		]);
+	},
+
 	modemPart(l, id, done) {
 		const m = l.modem || {};
 		const user = E('input', { 'type': 'text', 'dir': 'ltr', 'maxlength': '64', 'autocomplete': 'off', 'value': 'admin', 'aria-label': _('Modem user name') });
@@ -342,13 +372,6 @@ return view.extend({
 			.concat(people.map(p => E('option', { 'value': p.id }, [ _('%s (all devices)').format(p.name) ])))
 			.concat(devices.map(d => E('option', { 'value': d.id }, [ hn.deviceName(d) ])));
 
-		if (!ls.enabled)
-			return E('div', {}, [
-				this.packageCard(this.data[0]),
-				hn.section(_('A second internet line'), _('A second internet line: connect the second modem to port LAN 4, then turn it on here. Port LAN 4 then no longer serves home devices.'),
-					[], [ E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.linesEnable(true), _('The second line is on.')).then(done) }, [ _('Turn on the second line') ]) ])
-			]);
-
 		// one card per line: state, use, package, forecast; its settings and tools folded under it
 		const COLOURS = [ '#2563eb', '#16a34a', '#ea580c', '#9333ea', '#db2777', '#0d9488' ];
 		const one = l => {
@@ -365,13 +388,24 @@ return view.extend({
 			const out = E('p', { 'class': 'vx-hint', 'role': 'status' });
 			const fc = l.days_left != null && l.package_mb && !l.used_up ? new Date(Date.now() + l.days_left * 864e5) : null;
 			return hn.section(E('span', { 'class': 'vx-line-title' }, [ E('span', { 'class': 'vx-dot', 'style': 'background:' + (l.colour || COLOURS[id - 1]) }), fmt.name(hn.lineName(l)) ]), '', [
-				hn.row(_('State'), '', hn.badge(l.up ? (l.used_up ? 'bad' : 'ok') : 'bad', !l.up ? _('Line down') : (l.used_up ? _('Package used up') : _('Working')))),
+				hn.row(_('State'), '', [ hn.badge(l.up ? (l.used_up ? 'bad' : 'ok') : 'bad', !l.up ? _('Line down') : (l.used_up ? _('Package used up') : _('Working'))), ' ',
+					// owner 2026-12-01: get a new connection from the company without restarting the modem
+					E('button', { 'class': 'btn cbi-button small', 'click': () => hn.askConfirm(_('Reconnect this line?'),
+						_('The router drops the connection and connects again, without restarting the modem. The line stops for a few seconds to a minute; its devices move to the other line meanwhile.'), _('Reconnect'))
+						.then(y => y && hn.act(hn.api.lineReconnect(id), _('Reconnecting. The line is back in a few seconds.')).then(() => hn.refresh(12000))) }, [ _('Reconnect') ]) ]),
 				hn.row(_('Today'), '', fmt.bytes(l.today_mb * fmt.MB)),
 				this.modemPart(l, id, done),
+				this.accessPart(l, id, done),
 				l.package_mb ? hn.row(_('Package'), fc ? fmt.sentence(_('At this rate it ends on %s'), [ fmt.date(Math.round(fc / 1000)) ]) : '', [
 					E('div', { 'class': 'vx-line-pkg' }, [ fmt.usedOf(used, pkg),
 						E('div', { 'class': 'vx-meter' }, [ E('div', { 'class': 'vx-meter-fill' + (pct >= 100 ? ' full' : (pct >= 95 ? ' warn' : '')), 'style': 'inline-size:%d%%'.format(pct) }) ]) ]) ])
 					: hn.row(_('Used since the last renewal'), _('The package size is not set.'), fmt.bytes(used)),
+				// the cycle: from which day, and the one before (owner 2026-12-01)
+				l.cycle_start ? hn.row(_('This cycle'), _('Changing the renewal day counts again from the last such day.'),
+					fmt.sentence(_('Since %s (renews on day %s)'), [ fmt.date(l.cycle_start), fmt.ltr(String(l.renew_day || 1)) ])) : '',
+				l.prev && (l.prev.used_mb || l.prev.complete) ? hn.row(_('Last cycle'),
+					l.prev.complete ? '' : fmt.sentence(_('Counted from %s only, when the router started counting.'), [ fmt.date(l.prev.from) ]),
+					fmt.sentence(_('%s (%s to %s)'), [ fmt.bytes(l.prev.used_mb * fmt.MB), fmt.date(l.prev.start), fmt.date(l.prev.end) ])) : '',
 				E('details', { 'class': 'vx-fold' }, [
 					E('summary', {}, [ _('Settings of this line') ]),
 					hn.field(p + 'name', _('Name of the line'), nm),
@@ -392,9 +426,6 @@ return view.extend({
 							out.replaceChildren(r && r.result ? fmt.sentence(_('Download speed now: %s'), [ fmt.speed(r.down_kbit) ]) : hn.errorText(r && r.error));
 						}).catch(() => { ev.target.disabled = false; out.textContent = _('The router did not answer.'); });
 					} }, [ _('Measure') ])),
-					hn.row(_('Reconnect'), _('Drops this line for a few seconds and connects it again, without restarting the router. Devices on it wait a moment.'), E('button', { 'class': 'btn cbi-button', 'click': () =>
-						hn.askConfirm(_('Reconnect this line?'), _('The internet on this line stops for a few seconds.'), _('Reconnect'))
-							.then(y => y && hn.act(hn.api.lineReconnect(id), _('Reconnecting… it is back in a few seconds.')).then(() => hn.refresh(12000))) }, [ _('Reconnect') ])),
 					hn.row(_('Modem page'), _('Opens the settings page of this line\'s modem, also when the browser refuses its old security. You log in there with the modem\'s own password; it stays open 30 minutes.'), E('button', { 'class': 'btn cbi-button', 'click': () => {
 						// the tab opens now (a tab opened after the answer is blocked as a popup)
 						const w = window.open('', '_blank');
@@ -418,13 +449,30 @@ return view.extend({
 			], null, { 'class': 'vx-card vx-sec vx-line' });
 		};
 
+		// one line (owner 2026-12-01: "with one line the details and controls of the line are
+		// missing"): the same card of the line (state, reconnect, modem, how it connects, its package
+		// and renewal), the house package, and turning on the second line
+		if (!ls.enabled)
+			return E('div', {}, [
+				E('div', { 'class': 'vx-grid vx-lines' }, [ one(ls.lines[0]) ]),
+				this.packageCard(this.data[0]),
+				hn.section(_('A second internet line'), _('A second internet line: connect the second modem to port LAN 4, then turn it on here. Port LAN 4 then no longer serves home devices.'),
+					[], [ E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.linesEnable(true), _('The second line is on.')).then(done) }, [ _('Turn on the second line') ]) ])
+			]);
+
 		// who uses which line (R2, spec 4.4): the default line, then everyone placed on a line
 		const placed = (ls.assignments || []).filter(a => a.kind == 'line' && a.line);
 		const def = hn.seg('vx-l-default', ls.lines.map(l => [ l.id, hn.lineName(l) ]), ls.default_line || 1);
 		const who = hn.section(_('Who uses which line'), _('Every device uses only its own line and counts on its package. Change the line of a device or a person from its page (Devices, Internet tab).'), [
 			hn.row(_('Default line'), _('For new devices and every device not placed on a line.'), [ def.el,
 				E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.lineDefault(+def.value()), _('Saved.')).then(done) }, [ _('Save') ]) ]),
-			...placed.map(a => hn.row(name(a.target), '', E('span', {}, [ fmt.name(hn.lineName(ls.lines[a.line - 1])) ])))
+			...placed.map(a => hn.row(name(a.target), '', E('span', {}, [ fmt.name(hn.lineName(ls.lines[a.line - 1])) ]))),
+			// games and calls on one line for everyone (owner 2026-12-01)
+			(() => {
+				const game = hn.seg('vx-l-game', [ [ 0, _('Off', 'Virox') ] ].concat(ls.lines.map(l => [ l.id, hn.lineName(l) ])), ls.game_line || 0);
+				return hn.row(_('Line for games and calls'), _('Games, Discord and other voice and video calls of every device go over this line, while downloads, YouTube and browsing stay on the device\'s own line. Choose the line with the better ping. If that line goes down or its package ends, they go back to the device\'s line. Some torrent programs also count as calls.'), [ game.el,
+					E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.lineGame(+game.value()), _('Saved.')).then(done) }, [ _('Save') ]) ]);
+			})()
 		]);
 
 		// both lines (R4): nobody, chosen people or devices, or everyone; one tap, optional time
@@ -729,6 +777,7 @@ return view.extend({
 			]),
 			hn.card(_('Joined access points'), [
 			ap.aps.length ? E('ul', { 'class': 'vx-list' }, ap.aps.map(row)) : hn.empty(_('No access point joined yet.')),
+			ap.aps.length && !ap.mesh ? this.chanPlanBox() : '',
 			E('h3', {}, [ _('Fast roaming') ]),
 			E('label', { 'class': 'vx-switch' }, [
 				E('input', { 'type': 'checkbox', 'checked': ap.roaming ? '' : null, 'change': ev => hn.act(hn.api.apSettings(ev.target.checked), _('Saved. Wi-Fi restarts for a few seconds.')) }), ' ',
@@ -742,6 +791,46 @@ return view.extend({
 				E('span', { 'class': 'vx-hint vx-row-line' }, [ _('A cable is always used first. All Virox routers then use the 5 GHz channel of this router. Turn it off only if every access point has a cable and you want them on different channels.') ])
 			])
 			]),
+		]);
+	},
+
+	// Arrange the channels (owner 2026-12-01: "a button that sets the channels by itself"): every unit
+	// listens, units that hear each other get different 2.4 GHz channels (virox.apctl chan_plan)
+	chanPlanBox() {
+		const out = E('div', { 'role': 'status', 'aria-live': 'polite' });
+		const name = (plan, id) => {
+			if (id == 'main') return _('The main router');
+			const p = plan.find(q => q.id == id);
+			return fmt.name((p && p.name) || id);
+		};
+		const show = st => {
+			if (!st || st.state == 'none') { out.replaceChildren(); return; }
+			if (st.state == 'scanning') {
+				out.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('Measuring: each unit listens to the others for a few seconds. This takes up to two minutes.') ]));
+				setTimeout(() => { if (out.isConnected) hn.api.apChanPlanStatus().then(show).catch(() => {}); }, 5000);
+				return;
+			}
+			if (st.state == 'failed') { out.replaceChildren(E('p', { 'class': 'vx-warn-text' }, [ hn.errorText(st.error) ])); return; }
+			const plan = st.plan || [];
+			out.replaceChildren(
+				E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('Arranged at %s:'), [ fmt.ltr(new Date(st.applied * 1000).toTimeString().slice(0, 5)) ]) ]),
+				E('ul', { 'class': 'vx-list' }, plan.map(p => E('li', {}, [
+					E('strong', {}, [ name(plan, p.id) ]), ' ',
+					p.known ? fmt.sentence(_('channel %s'), [ fmt.ltr(String(p.ch)) ]) : _('not measured, its channel stays'),
+					p.known && p.old && p.old != p.ch ? [ ' ', E('span', { 'class': 'vx-hint' }, [ fmt.sentence(_('(was %s)'), [ fmt.ltr(String(p.old)) ]) ]) ] : '',
+					p.shares_with ? E('span', { 'class': 'vx-hint vx-row-line' }, [ fmt.sentence(_('Shares it with %s, which it hears at %s dBm.'), [ name(plan, p.shares_with), fmt.ltr(String(p.shares_signal)) ]) ])
+						: (p.known ? E('span', { 'class': 'vx-hint vx-row-line' }, [ _('No other unit that it hears is on this channel.') ]) : '')
+				]))),
+				(st.missing || []).length ? E('p', { 'class': 'vx-hint' }, [ _('Some access points did not answer in time (off, or an older version): their channel comes from what the others hear.') ]) : ''
+			);
+		};
+		hn.api.apChanPlanStatus().then(show).catch(() => {});
+		return E('div', {}, [
+			E('h3', {}, [ _('Arrange the channels') ]),
+			E('p', { 'class': 'vx-hint' }, [ _('2.4 GHz has only three channels that do not disturb each other (1, 6 and 11). Every unit listens for a few seconds, then units that hear each other get different channels; only units that hear each other least share one. 5 GHz already has a channel for each unit.') ]),
+			E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.askConfirm(_('Arrange the channels?'), _('Each unit leaves its channel for about 3 seconds to listen, then 2.4 GHz restarts for a few seconds on the units whose channel changes.'), _('Arrange'))
+				.then(y => y && hn.act(hn.api.apChanPlan(), _('Measuring started.'))) }, [ _('Arrange the channels') ]),
+			out
 		]);
 	},
 

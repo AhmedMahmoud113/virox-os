@@ -65,14 +65,16 @@ return view.extend({
 		const notPc = c => hn.act(hn.api.computerSet(c.device, false), _('Removed from the list.')).then(r => this.after(r));
 		const rows = comps.map(c => {
 			const p = c.pc ? this.pcById[c.pc] : null;
-			const on = c.online || (p && p.online);
+			// with the Virox program its answer is the truth: a sleeping Windows computer keeps answering
+			// on the network (owner 2026-11-30: asleep, yet "On now" and no Wake button)
+			const on = p ? !!p.online : c.online;
 			const state = [ on ? hn.badge('ok', _('On now')) : hn.badge('bad', _('Off or asleep')), ' ', last(p) ];
 			const line = p ? '' : _('Switch on only: for shut down and sleep, add the Virox program on it (below).');
 			return E('div', { 'class': 'vx-pc', 'data-device': c.device }, [
 				hn.row(fmt.name(c.name || c.device), line, [
 					E('span', {}, state),
 					E('div', { 'class': 'vx-actions' }, [
-						on ? '' : E('button', { 'class': 'btn cbi-button-action', 'click': () => hn.act(hn.api.wake(c.device, ''), _('Start signal sent.')) }, [ _('Wake') ]),
+						p && on ? '' : E('button', { 'class': 'btn cbi-button-action', 'click': () => hn.act(hn.api.wake(c.device, ''), _('Start signal sent.')) }, [ _('Wake') ]),
 						p ? E('button', { 'class': 'btn cbi-button-negative small', 'click': () => forgetPc(p, c.name) }, [ _('Remove', 'Virox') ])
 						  : E('button', { 'class': 'btn cbi-button small', 'click': () => notPc(c) }, [ _('Not a computer') ])
 					])]),

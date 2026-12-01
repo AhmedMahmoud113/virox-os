@@ -8,7 +8,7 @@
 		},
 		"write": {
 			"ubus": {
-				"virox.lines": [ "enable", "set_line", "set_default", "renewed", "calibrate", "assign", "both", "borrow", "end", "speedtest", "tune", "modem_open", "reconnect", "modem_login", "modem_forget", "modem_read", "modem_restart" ]
+				"virox.lines": [ "enable", "set_line", "set_default", "renewed", "calibrate", "assign", "both", "borrow", "end", "speedtest", "tune", "modem_open", "reconnect", "modem_login", "modem_forget", "modem_read", "modem_restart", "set_access", "set_game_line" ]
 			}
 		}
 	}

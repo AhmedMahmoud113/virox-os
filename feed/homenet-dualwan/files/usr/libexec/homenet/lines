@@ -12,6 +12,8 @@
 #                                   both (minutes 0 = until switched off), borrow (minutes and/or
 #                                   mb, 0 = no limit of that kind), off (remove both/borrow)
 #   lines renewed <1|2>             package renewed early: new cycle from today
+#   lines recycle <1|2>             the renewal day was changed: the cycle starts at the last such
+#                                   day and its usage is summed again from the day records
 #   lines calibrate <1|2> <mb>      remaining at the ISP: the cycle continues from that figure
 #   lines speedtest <1|2>           download speed of one line (X3): OK <kbit/s> | ERR <code>
 #   lines tune <1|2>                P5: measure download AND upload in the background (about 20 s),
@@ -19,6 +21,11 @@
 #   lines tune-state <1|2>          RUN | OK <down kbit/s> <up kbit/s> | ERR <code>
 #   lines reconnect <1|2>           the line's connection down and up again, without restarting the
 #                                   router (owner 2026-11-29): OK started | ERR <code>
+#   lines modem-ip <1|2>            the address of the line's modem: its gateway while the modem is
+#                                   a router (remembered), the remembered one when the router dials
+#                                   itself (PPPoE, the modem in bridge mode)
+#   lines access-apply <1|2>        after the line's connection type changed (virox.lines
+#                                   set_access): the modem's own address on the port, then up again
 #   lines modem-open <1|2>          the settings page of the line's modem (owner 2026-11-29): many
 #                                   ISP modems speak only old TLS 1.0 that browsers refuse; the
 #                                   router opens it for them for 30 minutes on its LAN address:
@@ -51,6 +58,62 @@ ln_dev() {
 	d="$(ubus call "network.interface.$(ln_iface "$1")" status 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)"
 	[ -n "$d" ] || d="$(uci -q get "network.$(ln_iface "$1").device")"
 	echo "$d"
+}
+# the address of the line's modem (owner 2026-12-01, bridge mode on the WE modems): while the
+# modem is a router it is the line's gateway, a private address, kept in lines.line<n>.modem_ip;
+# with PPPoE on this router the line has no such gateway and the kept address is used
+ln_modem_ip() {
+	local n="$1" g k
+	g="$(ubus call "network.interface.$(ln_iface "$n")" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n 1)"
+	k="$(uci -q get "lines.line$n.modem_ip")"
+	case "$g" in
+		10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*)
+			[ "$g" = "$k" ] || { uci -q set "lines.line$n.modem_ip=$g"; uci -q commit lines; }
+			echo "$g" ;;
+		*) [ -n "$k" ] && echo "$k" ;;
+	esac
+}
+# a line that dials itself (PPPoE) keeps a small fixed address next to its modem on the same port
+# (interface <iface>_modem, x.y.z.250/24), so the router still reads and restarts the modem and
+# opens its page; a line whose modem is the router again loses it
+ln_access_apply() {
+	local n="$1" ifc dev proto mip net lan al wz
+	ifc="$(ln_iface "$n")"; al="${ifc}_modem"
+	dev="$(uci -q get "network.$ifc.device")"; proto="$(uci -q get "network.$ifc.proto")"
+	mip="$(uci -q get "lines.line$n.modem_ip")"
+	net="${mip%.*}"
+	lan="$(uci -q get network.lan.ipaddr)"; lan="${lan%%/*}"
+	wz="$(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p" | head -n 1)"
+	if [ "$proto" = pppoe ] && [ -n "$dev" ] && [ -n "$mip" ] && [ "$net" != "${lan%.*}" ]; then
+		uci -q batch <<-EOF
+			set network.$al=interface
+			set network.$al.proto='static'
+			set network.$al.device='$dev'
+			set network.$al.ipaddr='$net.250'
+			set network.$al.netmask='255.255.255.0'
+			set network.$al.defaultroute='0'
+		EOF
+		[ -n "$wz" ] && { uci -q del_list "firewall.$wz.network=$al"; uci -q add_list "firewall.$wz.network=$al"; }
+	else
+		uci -q delete "network.$al"
+		[ -n "$wz" ] && uci -q del_list "firewall.$wz.network=$al"
+	fi
+	uci commit network; uci commit firewall
+	/etc/init.d/network reload; /etc/init.d/firewall reload
+	( sleep 2; ifup "$ifc" ) </dev/null >/dev/null 2>&1 &
+}
+# the connection type kept for a line (virox.lines set_access): proto, user name and password,
+# in $HN_DATA/line-<n>.ppp (600), so the second line gets it back when it is switched on again
+ln_access_restore() {
+	local n="$1" f="$HN_DATA/line-$1.ppp" ifc proto user pass
+	[ -s "$f" ] || return 0
+	ifc="$(ln_iface "$n")"
+	IFS="$(printf '\t')" read -r proto user pass < "$f"
+	[ "$proto" = pppoe ] || return 0
+	uci -q set "network.$ifc.proto=pppoe"
+	uci -q set "network.$ifc.username=$user"
+	uci -q set "network.$ifc.password=$pass"
+	uci -q set "network.$ifc.ipv6=auto"
 }
 # the upload rate the line follows now (ln_autoup), empty before the first change
 ln_up_now() { awk -v l="$1" '$1 == l { print $2 }' "$LN_UPNOW" 2>/dev/null; }
@@ -197,6 +260,16 @@ ln_nft() {
 		# a connection that comes in on a line (an open port, 15.4 item 2) answers on that line
 		for n in 1 2; do d="$(ln_dev $n)"; [ -n "$d" ] && echo "		iifname \"$d\" ct state new jump to$n"; done
 		echo "		iifname != \"$lan\" return"
+		# the line of games and calls (owner 2026-12-01: "stay on line 1 but get the ping of line 2"):
+		# a new UDP connection to the internet (games, Discord and other voice and video calls) takes
+		# that line for every device, whatever its own line; web and video (QUIC, UDP 443), DNS and
+		# the clock stay with the device's line. Only while that line works and has package left.
+		gl="$(uci -q get lines.main.game_line)"
+		case "$gl" in 1|2)
+			gu=0; ln_usedup "$gl" && gu=1
+			[ "$(ln_health "$gl")" = up ] && [ "$gu" = 0 ] &&
+				echo "		ct state new meta l4proto udp udp dport != { 53, 67, 123, 443, 853, 5353 } fib daddr type != local jump to$gl" ;;
+		esac
 		echo "		ct state new ether saddr @l1 jump to1"
 		echo "		ct state new ether saddr @l2 jump to2"
 		echo "		ct state new ether saddr @both ip daddr @pin4 jhash ether saddr mod 2 vmap { 0 : jump to1, 1 : jump to2 }"
@@ -226,12 +299,16 @@ ln_nft() {
 }
 
 ln_shaper() {
-	local n dev up down ifb ack devs=""
+	local n dev up down ifb ack low devs=""
 	for n in 1 2; do
 		dev="$(ln_dev "$n")"; [ -n "$dev" ] || continue
 		# a port that is not there (no second modem cabled yet) is skipped, not an error of apply
 		[ -d "/sys/class/net/$dev" ] || continue
 		ifb="ifb-line$n"
+		# a PPPoE line is shaped on its pppoe device; a cake left on the port under it (from before
+		# PPPoE) shaped the upload a second time where the live rate (ln_autoup) never reached it
+		low="$(uci -q get "network.$(ln_iface "$n").device")"
+		[ -n "$low" ] && [ "$low" != "$dev" ] && { tc qdisc del dev "$low" root 2>/dev/null; tc qdisc del dev "$low" ingress 2>/dev/null; }
 		tc qdisc del dev "$dev" root 2>/dev/null
 		tc qdisc del dev "$dev" ingress 2>/dev/null
 		ip link del "$ifb" 2>/dev/null
@@ -494,15 +571,48 @@ ln_renew_due() { # $1 line, $2 cycle_start: 0 when a new cycle starts today
 	[ "$last" = 1 ] && [ "$rd" -gt "$dom" ] && return 0
 	return 1
 }
+# the last renewal day of line $1 on or before today: YYYY-MM-DD (a renewal day after the end
+# of a short month falls on its last day, as in ln_renew_due)
+ln_last_renewal() {
+	local rd
+	rd="$(uci -q get "lines.line$1.renew_day" || echo 1)"
+	date +'%Y %m %d' | awk -v rd="$rd" '
+		function dim(y, m) { return m == 2 ? ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0 ? 29 : 28) : (m == 4 || m == 6 || m == 9 || m == 11 ? 30 : 31) }
+		{ y = $1 + 0; m = $2 + 0; d = $3 + 0; e = rd; if (e > dim(y, m)) e = dim(y, m)
+		  if (d < e) { m--; if (m < 1) { m = 12; y-- }; e = rd; if (e > dim(y, m)) e = dim(y, m) }
+		  printf "%04d-%02d-%02d\n", y, m, e }'
+}
+# owner 2026-12-01: the renewal day can change at any time; the cycle then starts at the last such
+# day and its usage is the sum of the day records since then (not zero, not the old cycle)
+ln_recycle() {
+	local n="$1" cs bytes p lvl=0 x warn ocs ob off
+	ln_prepare
+	cs="$(ln_last_renewal "$n")"
+	sum_since() { awk -F '\t' -v l="$n" -v s="$1" '$2 == l && $1 >= s { b += $3 } END { printf "%.0f", b + 0 }' "$LN_DAYS"; }
+	bytes="$(sum_since "$cs")"
+	# a correction with the company's figure (calibrate) is usage the router did not see: it is
+	# kept when the new cycle starts on or before the old one (it lies inside the new cycle)
+	set -- $(awk -F '\t' -v l="$n" '$1 == l { print $2, $3 }' "$LN_USAGE")
+	ocs="$1"; ob="${2:-0}"
+	if [ -n "$ocs" ] && ! expr "$cs" \> "$ocs" >/dev/null; then
+		off=$((ob - $(sum_since "$ocs"))); [ "$off" -gt 0 ] && bytes=$((bytes + off))
+	fi
+	# the alerts already passed are not sent again
+	p="$(ln_package "$n")"; warn="$(uci -q get "lines.line$n.warn" || echo 80)"
+	if [ "$p" -gt 0 ]; then for x in "$warn" 95 100; do [ $((bytes * 100 / p)) -ge "$x" ] && lvl=$x; done; fi
+	{ awk -F '\t' -v l="$n" '$1 != l' "$LN_USAGE"; printf '%s\t%s\t%s\t%s\n' "$n" "$cs" "$bytes" "$lvl"; } > "$LN_USAGE.new" && mv "$LN_USAGE.new" "$LN_USAGE"
+	ln_save
+}
 ln_tick() {
 	ln_prepare
 	# the modems of the lines, every 10 minutes (homenet/modem; only lines with a login)
 	[ $(( $(date +%M | sed 's/^0//') % 10 )) = 5 ] && [ -x /usr/libexec/homenet/modem ] && ( /usr/libexec/homenet/modem tick ) </dev/null >/dev/null 2>&1 &
-	ln_enabled || return 0
 	hn_synced || return 0
-	local today n dev rx tx lrx ltx d cs bytes lvl p pct warn now
+	local today n dev rx tx lrx ltx d cs bytes lvl p pct warn now nl="1 2"
+	# one line (owner 2026-12-01): line 1 still has its package, renewal and day records
+	ln_enabled || nl=1
 	today="$(hn_today)"; now="$(date +%s)"
-	for n in 1 2; do
+	for n in $nl; do
 		dev="$(ln_dev "$n")"; [ -n "$dev" ] || continue
 		rx="$(cat "/sys/class/net/$dev/statistics/rx_bytes" 2>/dev/null || echo 0)"
 		tx="$(cat "/sys/class/net/$dev/statistics/tx_bytes" 2>/dev/null || echo 0)"
@@ -527,10 +637,13 @@ ln_tick() {
 			done
 		fi
 		{ awk -F '\t' -v l="$n" '$1 != l' "$LN_USAGE"; printf '%s\t%s\t%s\t%s\n' "$n" "$cs" "$bytes" "$lvl"; } > "$LN_USAGE.new" && mv "$LN_USAGE.new" "$LN_USAGE"
-		awk -F '\t' -v t="$today" -v l="$n" -v d="$d" 'BEGIN { OFS = "\t" } $1 == t && $2 == l { $3 += d; f = 1 } { print } END { if (!f) print t, l, d }' "$LN_DAYS" | tail -n 90 > "$LN_DAYS.new" && mv "$LN_DAYS.new" "$LN_DAYS"
+		awk -F '\t' -v t="$today" -v l="$n" -v d="$d" 'BEGIN { OFS = "\t" } $1 == t && $2 == l { $3 += d; f = 1 } { print } END { if (!f) print t, l, d }' "$LN_DAYS" | tail -n 800 > "$LN_DAYS.new" && mv "$LN_DAYS.new" "$LN_DAYS"
 	done
-	ln_expire "$now"
+	# (the day records: about a year of both lines; 90 rows were 45 days, less than the cycle
+	# before this one that the pages show)
 	[ $(( $(date +%M | sed 's/^0//') % 10 )) = 0 ] && ln_save
+	ln_enabled || return 0
+	ln_expire "$now"
 	ln_nft
 }
 # bytes of a device or person since a day (homenet's per-device history)
@@ -603,9 +716,13 @@ ln_enable() {
 		set network.wan.metric='10'
 		set lines.main.enabled='1'
 	EOF
+	# each DNS question to every server, the first answer wins (uci-defaults 46-homenet-dns-all)
+	[ -n "$(uci -q get dhcp.@dnsmasq[0].allservers)" ] || { uci -q set dhcp.@dnsmasq[0].allservers='1'; uci -q commit dhcp; /etc/init.d/dnsmasq reload; }
+	ln_access_restore 2
 	wz="$(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p" | head -n 1)"
 	[ -n "$wz" ] && { uci -q del_list "firewall.$wz.network=wan2"; uci -q add_list "firewall.$wz.network=wan2"; }
 	uci commit network; uci commit firewall; uci commit lines
+	[ "$(uci -q get network.wan2.proto)" = pppoe ] && ln_access_apply 2
 	/etc/init.d/network reload; /etc/init.d/firewall reload
 	/etc/init.d/homenet-lines restart
 	/usr/libexec/homenet/accounting rules >/dev/null 2>&1
@@ -617,10 +734,11 @@ ln_disable() {
 	ln_save 2>/dev/null
 	uci -q set lines.main.enabled='0'
 	uci -q delete network.wan2
+	uci -q delete network.wan2_modem
 	br="$(uci -q show network | sed -n "s/^network\.\([^.]*\)\.name='br-lan'$/\1/p" | head -n 1)"
 	[ -n "$br" ] && { uci -q del_list "network.$br.ports=$port"; uci -q add_list "network.$br.ports=$port"; }
 	wz="$(uci -q show firewall | sed -n "s/^firewall\.\([^.]*\)\.name='wan'$/\1/p" | head -n 1)"
-	[ -n "$wz" ] && uci -q del_list "firewall.$wz.network=wan2"
+	[ -n "$wz" ] && { uci -q del_list "firewall.$wz.network=wan2"; uci -q del_list "firewall.$wz.network=wan2_modem"; }
 	uci commit network; uci commit firewall; uci commit lines
 	ln_apply
 	/etc/init.d/homenet-lines stop
@@ -636,6 +754,7 @@ case "$1" in
 	tick) ln_tick ;;
 	assign) shift; ln_assign "$@" ;;
 	renewed) ln_cycle_set "$2" 0 0 ;;
+	recycle) case "$2" in 1|2) ln_recycle "$2" ;; *) exit 2 ;; esac ;;
 	calibrate)
 		p="$(ln_package "$2")"; r=$(( ${3:-0} * 1048576 ))
 		[ "$p" -gt 0 ] || { echo "no package" >&2; exit 2; }
@@ -681,13 +800,17 @@ case "$1" in
 		# router this renews the link to the modem; with PPPoE on this router it dials the company again
 		( ifdown "$ifc"; sleep 3; ifup "$ifc"; hn_event line_reconnect info line="$n" ) </dev/null >/dev/null 2>&1 &
 		echo "OK started" ;;
+	modem-ip)
+		case "$2" in 1|2) ln_modem_ip "$2" ;; esac ;;
+	access-apply)
+		case "$2" in 1|2) ln_access_apply "$2"; echo OK ;; *) echo "ERR invalid_line" ;; esac ;;
 	modem-open)
 		n="$2"; case "$n" in 1|2) ;; *) echo "ERR invalid_line"; exit 0 ;; esac
 		[ "$n" = 1 ] || ln_enabled || { echo "ERR not_enabled"; exit 0; }
-		# the modem is the line's gateway, a private address (a modem in bridge mode with PPPoE on
-		# the router has no page of its own here)
-		gw="$(ubus call "network.interface.$(ln_iface "$n")" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -1)"
-		case "$gw" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;; *) echo "ERR no_modem"; exit 0 ;; esac
+		# the modem is the line's gateway, a private address, or the address kept from it when the
+		# router dials itself (PPPoE, the modem in bridge mode: reached through <iface>_modem)
+		gw="$(ln_modem_ip "$n")"
+		[ -n "$gw" ] || { echo "ERR no_modem"; exit 0; }
 		# a modem whose http page answers without sending the browser to https is opened directly
 		# (the router routes to it); busybox nc here has no -w, so a timer stops it after 4 s
 		r="$LN_RUN/modem-probe"; : > "$r"

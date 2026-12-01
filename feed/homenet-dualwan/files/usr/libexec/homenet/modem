@@ -5,6 +5,11 @@
 # line (sync speed, noise margin, attenuation, CRC and FEC errors, resyncs) and signs out again.
 # Made on the ZTE ZXHN H168N V3.1 of the WE lines (TLS 1.0 only: through stunnel, as the modem
 # page of lines modem-open; HTTP over busybox nc).
+# Also the TP-Link Archer VR series (made on the VR300 v2, firmware 1.6.0 Build 240913, owner
+# 2026-12-01): plain HTTP, but every request is AES-128-CBC encrypted and signed with the modem's
+# 512-bit RSA key ("GDPR" login, /cgi_gdpr), done with the openssl tool. Which kind a modem is
+# is asked each time (/cgi/getParm gives the RSA key only on a TP-Link). Its reading is written
+# with the ZTE names, so the API and the pages need nothing per model.
 #
 #   modem set <1|2> <user> <password>   keep the login (RAM-safe: $HN_DATA/modem-<n>.login, 600)
 #   modem forget <1|2>                  remove the login and the last reading
@@ -23,14 +28,19 @@ RUN="$HN_RUN/lines"; mkdir -p "$RUN"
 ln_iface() { uci -q get "lines.line$1.iface" || { [ "$1" = 1 ] && echo wan || echo wan2; }; }
 
 login_file() { echo "$HN_DATA/modem-$1.login"; }
-gateway() {
-	local g
-	g="$(ubus call "network.interface.$(ln_iface "$1")" status 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -1)"
-	case "$g" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo "$g" ;; esac
-}
+# the line's gateway while the modem is a router, the kept address in bridge mode (lines modem-ip)
+gateway() { /usr/libexec/homenet/lines modem-ip "$1" 2>/dev/null; }
 
 # one HTTP/1.0 request through the local tunnel: <port> <method> <path> <cookie> [body]; the
 # whole answer (headers and body) on stdout; nc is stopped after 10 s
+# nc ($np) ends as soon as the modem has answered and closed. A "wait $np" waited for the whole
+# pipeline, the sleep that keeps nc's input open too: 4 s for every request, about 30 s for a ZTE
+# reading, and the page gave up after 20 s (line 2, 2026-12-01). At most 10 s.
+nc_done() {
+	local i=0
+	while kill -0 "$np" 2>/dev/null && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+	kill "$np" 2>/dev/null
+}
 http() {
 	local port="$1" method="$2" path="$3" cookie="$4" body="$5" out="$RUN/modem.http.$$" np
 	{
@@ -43,10 +53,9 @@ http() {
 		[ "$method" = POST ] && printf '%s' "$body"
 		# busybox nc stops reading when its input ends: keep it open until the modem has answered
 		# and closed (it sent the headers and then, a moment later, the body of a Lua page)
-		sleep 4
+		sleep 10
 	} | nc 127.0.0.1 "$port" > "$out" 2>/dev/null & np=$!
-	( sleep 10; kill "$np" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
-	wait "$np" 2>/dev/null
+	nc_done
 	cat "$out" 2>/dev/null; : > "$out"; rm -f "$out"
 }
 # the cookies an answer sets, joined for the next request (name=value; name=value)
@@ -95,6 +104,7 @@ sign_in() {
 # a session token for its requests; the modem comes back in about 3 to 5 minutes
 restart_modem() {
 	local n="$1" port pid ck ans page tok out
+	if is_tplink "$n"; then tp_restart "$n"; return 0; fi
 	sign_in "$n" || return 0
 	page="$(http "$port" GET "/getpage.lua?pid=123&nextpage=ManagDiag_DeviceManag_t.lp&Menu3Location=0&_=$(date +%s)000" "$ck" | tr -d '\r')"
 	# _sessionTmpToken = "\x34\x37..." (each character as \xHH)
@@ -108,8 +118,156 @@ restart_modem() {
 	else echo "ERR restart_failed"; fi
 }
 
+# ---- TP-Link Archer VR (GDPR encrypted web page) -------------------------------------------
+# one HTTP/1.0 request straight to the modem: <method> <path> [cookie] [tokenid] [body]; the
+# whole answer on stdout (headers, an empty line, the body); nc is stopped after 10 s
+# a whole answer in file $1: its Content-Length reached, or the last chunk (0) of a chunked one
+tp_complete() {
+	grep -qi '^transfer-encoding: *chunked' "$1" 2>/dev/null &&
+		{ [ "$(tail -c 5 "$1" | hexdump -v -e '/1 "%02x"')" = 300d0a0d0a ]; return; }
+	# Content-Length against the bytes after the empty line (header bytes counted line by line)
+	local hc
+	hc="$(awk '{ h += length($0) + 1; l = $0; sub(/\r$/, "", l)
+			if (tolower(l) ~ /^content-length:/) { split(l, f, ":"); cl = f[2] + 0 }
+			if (l == "") { if (cl == "") exit 1; print h, cl; exit } }' "$1" 2>/dev/null)" || return 1
+	[ -n "$hc" ] && [ $(( $(wc -c < "$1") - ${hc% *} )) -ge "${hc#* }" ]
+}
+tp_http() {
+	local method="$1" path="$2" cookie="$3" tid="$4" body="$5" out="$RUN/modem.http.$$" np
+	{
+		printf '%s %s HTTP/1.0\r\nHost: %s\r\nReferer: http://%s/\r\nConnection: close\r\n' "$method" "$path" "$TP_GW" "$TP_GW"
+		[ -n "$cookie" ] && printf 'Cookie: %s\r\n' "$cookie"
+		[ -n "$tid" ] && printf 'TokenID: %s\r\n' "$tid"
+		[ "$method" = POST ] && printf 'Content-Type: text/plain\r\nContent-Length: %s\r\n' "${#body}"
+		printf '\r\n'
+		[ "$method" = POST ] && printf '%s' "$body"
+		sleep 10
+	} | nc "$TP_GW" 80 > "$out" 2>/dev/null & np=$!
+	# some answers keep the connection open (keep-alive): done when the whole body is there
+	local i=0
+	while kill -0 "$np" 2>/dev/null && [ "$i" -lt 10 ]; do
+		tp_complete "$out" && break
+		sleep 1; i=$((i + 1))
+	done
+	kill "$np" 2>/dev/null
+	cat "$out" 2>/dev/null; rm -f "$out"
+}
+# the body of an answer; /cgi_gdpr answers in chunks (HTTP/1.1 even to a 1.0 request), joined here
+tp_body() {
+	awk 'BEGIN { RS = "\n" } { sub(/\r$/, "") }
+		!b { if ($0 == "") b = 1; else if (tolower($0) ~ /^transfer-encoding: *chunked/) ch = 1; next }
+		!ch { print; next }
+		st == 0 { sz = ("0x" $1) + 0; if (sz == 0) exit; st = 1; got = 0; next }
+		{ printf "%s", $0; got += length($0); if (got >= sz) st = 0; else { printf "\n"; got += 2 } }'
+}
+# the bytes of a string as hex
+tp_hex() { printf '%s' "$1" | hexdump -v -e '/1 "%02x"'; }
+# hex to bytes (octal escapes: busybox printf has no \x)
+tp_unhex() { printf "$(echo "$1" | sed 's/../& /g' | awk '{ for (i = 1; i <= NF; i++) printf "\\%03o", ("0x" $i) + 0 }')"; }
+# AES-128-CBC, PKCS#7, base64 on one line; the key and IV are 16-digit strings used as bytes
+tp_aes() { printf '%s' "$1" | openssl enc -aes-128-cbc -K "$(tp_hex "$TP_KEY")" -iv "$(tp_hex "$TP_IV")" -base64 -A 2>/dev/null; }
+tp_unaes() { printf '%s\n' "$1" | openssl enc -d -aes-128-cbc -K "$(tp_hex "$TP_KEY")" -iv "$(tp_hex "$TP_IV")" -base64 -A 2>/dev/null; }
+# RSA without padding, as the page's rsaEncrypt(..., 512, 0): 64-byte pieces of the text, each
+# filled up with zero bytes, each turned into 128 hex digits
+tp_rsa() {
+	local s="$1" part len out=""
+	while [ -n "$s" ]; do
+		part="$(printf '%s' "$s" | head -c 64)"; s="${s#"$part"}"; len=${#part}
+		out="$out$({ printf '%s' "$part"; head -c $((64 - len)) /dev/zero; } |
+			openssl pkeyutl -encrypt -pubin -keyform DER -inkey "$TP_DER" -pkeyopt rsa_padding_mode:none 2>/dev/null |
+			hexdump -v -e '/1 "%02x"')"
+	done
+	printf '%s' "$out"
+}
+# the modem's RSA key (nn, ee) and sequence number; also tells a TP-Link from other modems.
+# Sets TP_NN TP_EE TP_SEQ; the public key as DER in $TP_DER (512-bit modulus, exponent 65537)
+tp_parm() {
+	local ans
+	ans="$(tp_http POST "/cgi/getParm" "" "" "" | tp_body)"
+	TP_EE="$(echo "$ans" | sed -n 's/.*var ee="\([0-9a-fA-F]*\)".*/\1/p' | head -1)"
+	TP_NN="$(echo "$ans" | sed -n 's/.*var nn="\([0-9a-fA-F]*\)".*/\1/p' | head -1)"
+	TP_SEQ="$(echo "$ans" | sed -n 's/.*var seq="\([0-9]*\)".*/\1/p' | head -1)"
+	[ ${#TP_NN} = 128 ] && [ -n "$TP_SEQ" ] || return 1
+	case "$TP_EE" in 010001|10001) ;; *) return 1 ;; esac
+	# SubjectPublicKeyInfo { rsaEncryption, RSAPublicKey { n (00 + 64 bytes), e 65537 } }
+	TP_DER="$RUN/modem-tp.der.$$"
+	tp_unhex "305c300d06092a864886f70d0101010500034b003048024100${TP_NN}0203010001" > "$TP_DER"
+}
+# one or more data model requests (lines joined by \r\n, written as the two characters, as in
+# printf), decrypted answer on stdout. The text and the body end in CR LF, which a $(...) would
+# drop (the modem then refused the request with [error]71111, 2026-12-01)
+TP_CRLF="$(printf '\r\n_')"; TP_CRLF="${TP_CRLF%_}"
+tp_gdpr() {
+	local data sign
+	data="$(tp_aes "$(printf "$1")$TP_CRLF")"
+	sign="$(tp_rsa "h=$TP_HASH&s=$((TP_SEQ + ${#data}))")"
+	tp_unaes "$(tp_http POST /cgi_gdpr "$TP_CK" "$TP_TID" "sign=$sign${TP_CRLF}data=$data$TP_CRLF" | tp_body)"
+}
+tp_out() { tp_gdpr '8\r\n[/cgi/logout#0,0,0,0,0,0#0,0,0,0,0,0]0,0' >/dev/null; rm -f "$TP_DER"; }
+# sign in: sets TP_CK (session cookie), TP_TID (TokenID), TP_HASH; ERR line and return 1 if not
+tp_in() {
+	local n="$1" lf user pass data sign ans ret
+	lf="$(login_file "$n")"
+	[ -s "$lf" ] || { rm -f "$TP_DER"; echo "ERR no_login"; return 1; }
+	[ "$(cat "$RUN/modem-$n.state" 2>/dev/null)" = login_failed ] && [ "$RUN/modem-$n.state" -nt "$lf" ] && { rm -f "$TP_DER"; echo "ERR login_failed"; return 1; }
+	user="$(cut -f1 "$lf")"; pass="$(cut -f2- "$lf")"; [ -n "$user" ] || user=admin
+	TP_KEY="$(tr -dc 0-9 </dev/urandom | head -c 16)"; TP_IV="$(tr -dc 0-9 </dev/urandom | head -c 16)"
+	TP_HASH="$(printf '%s%s' "$user" "$pass" | md5sum | cut -d' ' -f1)"
+	data="$(tp_aes "$(printf '%s\n%s' "$user" "$pass")")"
+	sign="$(tp_rsa "key=$TP_KEY&iv=$TP_IV&h=$TP_HASH&s=$((TP_SEQ + ${#data}))")"
+	ans="$(tp_http POST "/cgi/login?data=$(urlenc "$data")&sign=$sign&Action=1&LoginStatus=0&isMobile=0" "" "" "")"
+	TP_CK="$(echo "$ans" | cookies)"
+	ret="$(echo "$ans" | tp_body | sed -n 's/.*\$\.ret *= *\([0-9]*\).*/\1/p' | head -1)"
+	if [ "$ret" != 0 ] || [ -z "$TP_CK" ]; then
+		rm -f "$TP_DER"
+		if echo "$ans" | grep -q 'currForbidTime *= *[1-9]'; then echo locked > "$RUN/modem-$n.state"; echo "ERR locked"
+		elif [ -n "$ret" ]; then echo login_failed > "$RUN/modem-$n.state"; echo "ERR login_failed"
+		else echo read_failed > "$RUN/modem-$n.state"; echo "ERR read_failed"; fi
+		return 1
+	fi
+	TP_TID="$(tp_http GET / "$TP_CK" "" "" | tp_body | sed -n 's/.*var token *= *"\([^"]*\)".*/\1/p' | head -1)"
+	[ -n "$TP_TID" ] || { tp_out; echo read_failed > "$RUN/modem-$n.state"; echo "ERR read_failed"; return 1; }
+	return 0
+}
+tp_read() {
+	local n="$1" ans
+	tp_in "$n" || return 0
+	ans="$(tp_gdpr '1&1\r\n[WAN_DSL_INTF_CFG#1,0,0,0,0,0#0,0,0,0,0,0]0,13\r\nstatus\r\nmodulationType\r\nX_TP_AdslModulationCfg\r\nupstreamCurrRate\r\ndownstreamCurrRate\r\nX_TP_AnnexType\r\nupstreamMaxRate\r\ndownstreamMaxRate\r\nupstreamNoiseMargin\r\ndownstreamNoiseMargin\r\nupstreamAttenuation\r\ndownstreamAttenuation\r\nX_TP_UpTime\r\n[WAN_DSL_INTF_STATS_TOTAL#1,0,0,0,0,0#0,0,0,0,0,0]1,8\r\nATUCCRCErrors\r\nCRCErrors\r\nATUCFECErrors\r\nFECErrors\r\nSeverelyErroredSecs\r\nX_TP_US_SeverelyErroredSecs\r\nerroredSecs\r\nX_TP_US_ErroredSecs')"
+	tp_out
+	echo "$ans" | grep -q '^status=' || { echo read_failed > "$RUN/modem-$n.state"; echo "ERR read_failed"; return 0; }
+	# the ZTE names (margins and attenuation in tenths of a dB on both)
+	echo "$ans" | awk -F '=' '
+		BEGIN { m["status"] = "Status"; m["modulationType"] = "Module_type"
+			m["downstreamCurrRate"] = "Downstream_current_rate"; m["upstreamCurrRate"] = "Upstream_current_rate"
+			m["downstreamMaxRate"] = "Downstream_max_rate"; m["upstreamMaxRate"] = "Upstream_max_rate"
+			m["downstreamNoiseMargin"] = "Downstream_noise_margin"; m["upstreamNoiseMargin"] = "Upstream_noise_margin"
+			m["downstreamAttenuation"] = "Downstream_attenuation"; m["upstreamAttenuation"] = "Upstream_attenuation"
+			m["CRCErrors"] = "DownCrc_errors"; m["ATUCCRCErrors"] = "UpCrc_errors"; m["FECErrors"] = "Fec_errors"
+			m["X_TP_UpTime"] = "Showtime_start" }
+		($1 in m) && !seen[$1]++ { print m[$1], substr($0, length($1) + 2) }' > "$RUN/modem-$n.new"
+	{ echo "Model tplink"; echo "time $(date +%s)"; } >> "$RUN/modem-$n.new"
+	mv -f "$RUN/modem-$n.new" "$RUN/modem-$n.read"
+	echo ok > "$RUN/modem-$n.state"
+	echo OK
+}
+tp_restart() {
+	local n="$1" ans
+	tp_in "$n" || return 0
+	ans="$(tp_gdpr '7\r\n[ACT_REBOOT#0,0,0,0,0,0#0,0,0,0,0,0]0,0')"
+	rm -f "$TP_DER"
+	if echo "$ans" | grep -q '\[error\]0'; then hn_event modem_restart info line="$n"; echo OK
+	else echo "ERR restart_failed"; fi
+}
+# a TP-Link modem on line n? (sets TP_GW and the TP_ key values when it is)
+is_tplink() {
+	TP_GW="$(gateway "$1")"; [ -n "$TP_GW" ] || return 1
+	command -v openssl >/dev/null || return 1
+	tp_parm
+}
+
 read_line() {
 	local n="$1" lf gw port conf pid user pass ck page tok sha ans xml st
+	if is_tplink "$n"; then tp_read "$n"; return 0; fi
 	sign_in "$n" || return 0
 	# the DSL status page first (the modem serves its data only after its page was opened: 404
 	# otherwise), then the line; then sign out (one user at a time)

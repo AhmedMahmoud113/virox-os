@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=homenet-dualwan
 PKG_VERSION:=0.9.0
-PKG_RELEASE:=17
+PKG_RELEASE:=19
 PKG_LICENSE:=LicenseRef-PolyForm-Noncommercial-1.0.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -12,7 +12,7 @@ define Package/homenet-dualwan
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Virox home network: two internet lines
-  DEPENDS:=+homenet +ip-full +kmod-sched-cake +kmod-sched-core +kmod-ifb +tc-tiny +conntrack +kmod-nft-core +stunnel
+  DEPENDS:=+homenet +ip-full +kmod-sched-cake +kmod-sched-core +kmod-ifb +tc-tiny +conntrack +kmod-nft-core +stunnel +openssl-util
   PKGARCH:=all
 endef
 
@@ -41,6 +41,7 @@ define Package/homenet-dualwan/install
 	$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/homenet-dualwan.json $(1)/usr/share/rpcd/acl.d/
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/etc/uci-defaults/45-homenet-stunnel $(1)/etc/uci-defaults/
+	$(INSTALL_BIN) ./files/etc/uci-defaults/46-homenet-dns-all $(1)/etc/uci-defaults/
 	$(INSTALL_DIR) $(1)/usr/share/homenet
 	$(INSTALL_DATA) ./files/usr/share/homenet/lines-pin.txt $(1)/usr/share/homenet/
 endef

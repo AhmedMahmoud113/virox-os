@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+# Two lines give the house two sets of DNS servers, and a modem that is still the router gives
+# itself (a DNS proxy). Owner 2026-12-01, "browsing is not as fast as before": the ZTE H168N on
+# line 2 answered a new name in 0.8 to 5 s, WE's servers in 0.2 s, and dnsmasq sent each question
+# to one of them. With allservers every question goes to all of them and the first answer is used.
+uci -q get dhcp.@dnsmasq[0] >/dev/null && [ -z "$(uci -q get dhcp.@dnsmasq[0].allservers)" ] && {
+	uci -q set dhcp.@dnsmasq[0].allservers='1'
+	uci -q commit dhcp
+}
+exit 0

@@ -9,6 +9,8 @@
 //                renewed {id}                             package renewed early (new cycle)
 //                calibrate {id, remaining_mb}             remaining at the ISP
 //                set_default {line}                       the line of devices nobody assigned (spec 4.4)
+//                set_game_line {line}                     the line of games and calls for everyone
+//                                                         (0 = off: each device's own line)
 //                assign {target, line}                    own line of a device / person (0 = default)
 //                both {target, minutes}                   both lines (target "all" = everyone)
 //                borrow {target, minutes, mb}             the other line, limited, ends by itself
@@ -19,12 +21,17 @@
 //                modem_forget {id}                        remove it
 //                modem_read {id}                          read the modem now (about 5 s)
 //                modem_restart {id}                       restart the modem (back in 3-5 minutes)
+//                set_access {id, proto, username, password}
+//                                                         how the line connects: dhcp (the modem is
+//                                                         the router) or pppoe (the router dials
+//                                                         itself, the modem in bridge mode); an
+//                                                         empty password keeps the one set before
 //                modem_open {id}                          the line's modem page for 30 minutes:
 //                                                         { port } on this router, or { url } direct
 
 'use strict';
 
-import { readfile, writefile, popen, unlink, chmod } from 'fs';
+import { readfile, writefile, popen, unlink, chmod, access } from 'fs';
 import { cursor } from 'uci';
 
 const CMD = '/usr/libexec/homenet/lines';
@@ -46,6 +53,28 @@ function tsv(path) {
 }
 function ok(r) { return r ? { result: true } : { result: false, error: 'failed' }; }
 function valid_target(t, all) { return (all && t == 'all') || match(t ?? '', /^[dp][0-9]+$/); }
+// the cycle before the one that started on cs (YYYY-MM-DD): it started on the last renewal day
+// before cs (a day past the end of a short month = its last day) and ended the day before cs.
+// used: bytes of the day records in it; complete: the records reach back to its start
+function dim(y, m) { return m == 2 ? (((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) ? 29 : 28) : ((m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31); }
+function prev_cycle(days, id, cs, rd) {
+	const p = match(cs ?? '', /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/);
+	if (!p) return null;
+	let y = +p[1], m = +p[2], d = +p[3];
+	// the day before cs, then the last renewal day on or before it
+	d--; if (d < 1) { m--; if (m < 1) { m = 12; y--; } d = dim(y, m); }
+	const end = sprintf('%04d-%02d-%02d', y, m, d);
+	let e = rd > dim(y, m) ? dim(y, m) : rd;
+	if (d < e) { m--; if (m < 1) { m = 12; y--; } e = rd > dim(y, m) ? dim(y, m) : rd; }
+	const start = sprintf('%04d-%02d-%02d', y, m, e);
+	let used = 0, first = null;
+	for (let r in days) {
+		if (r[1] != `${id}`) continue;
+		if (first == null || r[0] < first) first = r[0];
+		if (r[0] >= start && r[0] <= end) used += +r[2];
+	}
+	return { start: start, end: end, used_mb: int(used / 1048576), complete: first != null && first <= start, from: first };
+}
 function valid_line(id) { return id == 1 || id == 2 || id == '1' || id == '2'; }
 // a line is shaped when its device has the cake qdisc (lines ln_shaper): only then do games and
 // calls go first; one line is shaped after "Measure and adjust" (2026-11-21: the page said
@@ -118,6 +147,13 @@ const lines = {
 					up_kbit: +(s.up_kbit ?? 30000), down_kbit: +(s.down_kbit ?? 30000),
 					up_now_kbit: upnow[`${id}`] ?? null, auto_up: s.auto_up != '0', shape_down: s.shape_down == '1',
 					modem: modem_info(id),
+					// how the line connects (owner 2026-12-01): the password is never sent back
+					access: (() => {
+						const ifc = s.iface ?? (id == 1 ? 'wan' : 'wan2');
+						const pr = c.get('network', ifc, 'proto') ?? 'dhcp';
+						return { proto: pr, username: pr == 'pppoe' ? (c.get('network', ifc, 'username') ?? '') : '',
+							modem_ip: s.modem_ip ?? null };
+					})(),
 					// the line is shaped now (cake on its device): games and calls go first
 					shaping: shaped(s.iface ?? (id == 1 ? 'wan' : 'wan2')),
 					// a measured speed ("Measure and adjust"), not the 30 Mbit default, and when
@@ -125,7 +161,9 @@ const lines = {
 					used_mb: int(used / 1048576), cycle_start: usage[`${id}`]?.cycle_start,
 					today_mb: int((+(filter(days, d => d[1] == `${id}` && d[0] == today)[0]?.[2] ?? 0)) / 1048576),
 					used_up: pkg > 0 && used >= pkg,
-					days_left: (pkg > 0 && per_day > 0) ? int((pkg > used ? pkg - used : 0) / per_day) : null
+					days_left: (pkg > 0 && per_day > 0) ? int((pkg > used ? pkg - used : 0) / per_day) : null,
+					// the cycle before this one, from the day records (owner 2026-12-01)
+					prev: prev_cycle(days, id, usage[`${id}`]?.cycle_start ?? today, +(s.renew_day ?? 1))
 				};
 			}
 			const now = time();
@@ -155,6 +193,7 @@ const lines = {
 			return {
 				enabled: enabled,
 				default_line: +(c.get('lines', 'main', 'default_line') ?? 1),
+				game_line: +(c.get('lines', 'main', 'game_line') ?? 0),
 				lines: out, assignments: assigns, plan: plan
 			};
 		}
@@ -173,6 +212,7 @@ const lines = {
 			const a = req.args;
 			if (!valid_line(a.id)) return { result: false, error: 'invalid_line' };
 			const c = cursor(), s = `line${a.id}`;
+			const old_day = c.get('lines', s, 'renew_day') ?? '1';
 			if (a.name != null && a.name != '') {
 				if (length(a.name) > 32 || match(a.name, /[\t\n]/)) return { result: false, error: 'invalid_name' };
 				c.set('lines', s, 'name', a.name);
@@ -188,6 +228,9 @@ const lines = {
 				c.set('lines', s, k[0], `${+v}`);
 			}
 			c.commit('lines');
+			// a new renewal day: the cycle starts at its last occurrence, its usage summed again
+			// from the day records (owner 2026-12-01: "the renewal day can change at any time")
+			if (a.renew_day != null && `${+a.renew_day}` != old_day) run('recycle', `${a.id}`);
 			return ok(run('apply'));
 		}
 	},
@@ -226,6 +269,18 @@ const lines = {
 			if (!(l == 1 || l == 2)) return { result: false, error: 'invalid_line' };
 			const c = cursor();
 			c.set('lines', 'main', 'default_line', `${l}`);
+			c.commit('lines');
+			return ok(run('apply'));
+		}
+	},
+
+	set_game_line: {
+		args: { line: 0 },
+		call: function(req) {
+			const l = +req.args.line;
+			if (!(l == 0 || l == 1 || l == 2)) return { result: false, error: 'invalid_line' };
+			const c = cursor();
+			c.set('lines', 'main', 'game_line', `${l}`);
 			c.commit('lines');
 			return ok(run('apply'));
 		}
@@ -313,6 +368,52 @@ const lines = {
 			return { result: false, error: e ? `modem_${e[1]}` : 'failed' };
 		}
 	},
+	set_access: {
+		args: { id: 0, proto: '', username: '', password: '' },
+		call: function(req) {
+			const a = req.args;
+			if (!valid_line(a.id)) return { result: false, error: 'invalid_line' };
+			if (!(a.proto in [ 'dhcp', 'pppoe' ])) return { result: false, error: 'invalid_proto' };
+			const id = +a.id, c = cursor();
+			const ifc = c.get('lines', `line${id}`, 'iface') ?? (id == 1 ? 'wan' : 'wan2');
+			if (id == 2 && c.get('lines', 'main', 'enabled') != '1') return { result: false, error: 'not_enabled' };
+			if (!c.get('network', ifc)) return { result: false, error: 'no_line' };
+			// the modem's address while it is still the router: kept for the bridge mode after
+			const fd = popen(`${CMD} modem-ip ${id} 2>/dev/null`); fd?.read('all'); fd?.close();
+			const f = `${DATA}/line-${id}.ppp`;
+			if (a.proto == 'pppoe') {
+				const u = trim(`${a.username ?? ''}`);
+				let p = `${a.password ?? ''}`;
+				if (p == '') p = c.get('network', ifc, 'password') ?? '';
+				if (!length(u) || length(u) > 128 || length(p) > 128 || match(u + p, /[\t\n\r'\\]/)) return { result: false, error: 'invalid_login' };
+				if (!length(p)) return { result: false, error: 'invalid_login' };
+				c.set('network', ifc, 'proto', 'pppoe');
+				c.set('network', ifc, 'username', u);
+				c.set('network', ifc, 'password', p);
+				c.set('network', ifc, 'ipv6', 'auto');
+				writefile(f, ''); chmod(f, 0600); writefile(f, `pppoe\t${u}\t${p}\n`);
+			} else {
+				c.set('network', ifc, 'proto', 'dhcp');
+				for (let k in [ 'username', 'password', 'ipv6' ]) c.delete('network', ifc, k);
+				if (access(f)) unlink(f);
+			}
+			// the DHCPv6 interface on the same port (OpenWrt's wan6): with PPPoE the IPv6 comes inside
+			// the PPPoE link (ipv6 auto), and a bridged modem answers wan6's DNS questions with REFUSED
+			// (2026-12-01, VR300 on line 1: fe80::200:ff:fe00:0 was a DNS server of the house)
+			const dev = c.get('network', ifc, 'device');
+			c.foreach('network', 'interface', (s) => {
+				if (s['.name'] == ifc || s.proto != 'dhcpv6' || !dev || s.device != dev) return;
+				if (a.proto == 'pppoe') c.set('network', s['.name'], 'disabled', '1');
+				else c.delete('network', s['.name'], 'disabled');
+			});
+			c.commit('network');
+			plan_t = 0;
+			const fd2 = popen(`${CMD} access-apply ${id} 2>/dev/null`);
+			const out = trim(fd2?.read('all') ?? ''); fd2?.close();
+			return out == 'OK' ? { result: true } : { result: false, error: 'failed' };
+		}
+	},
+
 	modem_forget: {
 		args: { id: 0 },
 		call: function(req) {

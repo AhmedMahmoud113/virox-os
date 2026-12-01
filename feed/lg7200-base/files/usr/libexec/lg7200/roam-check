@@ -1,0 +1,48 @@
+#!/bin/sh
+# SPDX-License-Identifier: LicenseRef-PolyForm-Noncommercial-1.0.0
+# Keeps roaming between the units working (owner 2026-12-01: "no phone may ever drop; moving
+# between the units must be smooth"). Run every minute by /usr/libexec/lg7200/watch.
+#
+# usteer (migrate.d/004-roaming.sh) only talks to the other units after its init script sends it
+# set_config. On AP 2 (GAPM) that call timed out at boot on 2026-11-29, so for two days AP 2 never
+# opened UDP 16720: the other units did not hear it, and an iPhone stayed on AP 1 at -88 dBm and
+# kept dropping, though AP 2 heard it at -71. When usteer is on and not in local mode but its
+# port is not open, or it does not answer, the config is sent again (reload); if that does not
+# help, usteer is restarted, then the config is sent once more.
+#
+#   roam-check check   (the default) repair when needed; prints what it did, nothing when fine
+[ -x /etc/init.d/usteer ] || exit 0
+[ "$(uci -q get usteer.@usteer[-1].enabled)" = 0 ] && exit 0
+[ "$(uci -q get usteer.@usteer[-1].local_mode)" = 1 ] && exit 0
+
+# one run at a time (watch starts it in the background)
+L=/tmp/roam-check.lock
+mkdir "$L" 2>/dev/null || exit 0
+trap 'rmdir "$L" 2>/dev/null' EXIT
+
+# usteer listens on UDP 16720 (hex 4150) once it has its interfaces
+ok() {
+	pidof usteerd >/dev/null 2>&1 || return 1
+	grep -q ":4150 " /proc/net/udp 2>/dev/null || return 1
+	ubus -t 5 call usteer local_info >/dev/null 2>&1
+}
+
+ok && exit 0
+# just after the start of usteer its init script may still be sending the config
+sleep 20
+ok && exit 0
+logger -t roam-check "usteer not talking to the other units, sending its config again"
+echo "reload"
+/etc/init.d/usteer reload >/dev/null 2>&1
+sleep 5
+ok && exit 0
+logger -t roam-check "usteer still not working, restarting it"
+echo "restart"
+/etc/init.d/usteer restart >/dev/null 2>&1
+sleep 10
+/etc/init.d/usteer reload >/dev/null 2>&1
+sleep 5
+ok && exit 0
+logger -t roam-check "usteer still not working after a restart"
+echo "failed"
+exit 1

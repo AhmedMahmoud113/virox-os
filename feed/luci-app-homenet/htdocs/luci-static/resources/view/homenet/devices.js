@@ -164,6 +164,10 @@ return view.extend({
 		// sitemap-proposed.md: overview, internet, limits, times, sites, more)
 		const tabsOf = { overview: [], net: [], limits: [], schedule: [], sites: [], more: [] };
 		const add = (g, el) => tabsOf[g].push(el);
+		// lists read from the router only when their tab opens (2026-12-01: every sheet asked for the
+		// schedules, the night use and the kids sites at once, whichever tab was looked at)
+		const lazyOf = { overview: [], net: [], limits: [], schedule: [], sites: [], more: [] };
+		const later = (g, fn) => lazyOf[g].push(fn);
 		const done = (r) => { if (r && r.result !== false) { ui.hideModal(); this.reload(); } };
 
 		// internet: on or off, pause or resume (a device waiting for approval: allow)
@@ -178,7 +182,8 @@ return view.extend({
 				sw.disabled = true;
 				(sw.checked ? hn.act(hn.api.unblock(d.id), _('Unblocked.')) : hn.act(hn.api.block(d.id), _('Blocked.'))).then(done);
 			});
-			add('net', E('section', { 'class': 'vx-card vx-sheet-internet' }, [
+			// first thing in the sheet (owner 2026-12-01, "easier device settings"): on / off and pause
+			add('overview', E('section', { 'class': 'vx-card vx-sheet-internet' }, [
 				E('h3', { 'class': 'vx-card-title' }, [ _('Internet') ]),
 				d.held ? E('div', { 'class': 'vx-inline' }, [ hn.badge('warn', _('Waiting for approval')),
 					E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.approve(d.id), _('Allowed.')).then(done) }, [ _('Allow') ]) ])
@@ -210,6 +215,13 @@ return view.extend({
 						hn.act(hn.api.setPerson(d.id, ps.value), _('Saved.'))).then(done) }, [ _('Save') ])
 			]));
 		} else {
+			// a person: pause all of the person's devices from the sheet too, not only from the list
+			add('overview', E('section', { 'class': 'vx-card vx-sheet-internet' }, [
+				E('h3', { 'class': 'vx-card-title' }, [ _('Internet') ]),
+				E('div', { 'class': 'vx-inline' }, [ E('span', { 'class': 'vx-hint' }, [ _('Pause for:') ]) ].concat(PAUSES.map(m =>
+					E('button', { 'class': 'btn cbi-button small', 'click': () => hn.act(hn.api.pause(p.id, m), _('Paused.')).then(done) }, [ fmt.minutes(m) ]))).concat([
+					E('button', { 'class': 'btn cbi-button small', 'click': () => hn.act(hn.api.resume(p.id), _('Internet is back.')).then(done) }, [ _('Resume') ]) ]))
+			]));
 			const nm = E('input', { 'id': 'vx-m-pname', 'type': 'text', 'maxlength': '40', 'value': p.name });
 			add('overview', E('fieldset', {}, [
 				E('legend', {}, [ _('Name', 'Virox') ]),
@@ -227,7 +239,7 @@ return view.extend({
 			const st = hn.lineState(ls, [ target ].concat(d && d.person ? [ d.person ] : []));
 			const own = E('select', { 'id': 'vx-m-line' }, [ [ 0, _('As the default (%s)').format(hn.lineName(ls.lines[(ls.default_line || 1) - 1])) ],
 				[ 1, hn.lineName(ls.lines[0]) ], [ 2, hn.lineName(ls.lines[1]) ] ].map(o => E('option', { 'value': o[0], 'selected': st.line == o[0] ? '' : null }, [ o[1] ])));
-			const mins = E('select', { 'id': 'vx-m-lmin' }, [ [ 60, _('1 hour') ], [ 120, _('2 hours') ], [ 'midnight', _('Until midnight') ], [ 0, _('Until I end it') ] ]
+			const mins = E('select', { 'id': 'vx-m-bothmin' }, [ [ 60, _('1 hour') ], [ 120, _('2 hours') ], [ 'midnight', _('Until midnight') ], [ 0, _('Until I end it') ] ]
 				.map(o => E('option', { 'value': o[0] }, [ o[1] ])));
 			const bmins = E('select', { 'id': 'vx-m-bmin' }, [ [ 60, _('1 hour') ], [ 120, _('2 hours') ], [ 'midnight', _('Until midnight') ], [ 0, _('No time limit') ] ]
 				.map(o => E('option', { 'value': o[0] }, [ o[1] ])));
@@ -243,7 +255,7 @@ return view.extend({
 				E('button', { 'class': 'btn cbi-button-positive', 'click': () => hn.act(hn.api.lineAssign(target, +own.value), _('Saved.')).then(done) }, [ _('Save') ]),
 				E('h4', {}, [ _('Both lines') ]),
 				E('p', { 'class': 'vx-hint' }, [ _('Many downloads together use both lines. One single download stays at the speed of one line.') ]),
-				st.both ? E('p', {}, [ hn.badge('ok', _('Using both lines now')) ]) : hn.field('vx-m-lmin', _('For'), mins),
+				st.both ? E('p', {}, [ hn.badge('ok', _('Using both lines now')) ]) : hn.field('vx-m-bothmin', _('For'), mins),
 				st.both ? E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.linesEnd(target), _('Ended.')).then(done) }, [ _('End') ])
 					: E('button', { 'class': 'btn cbi-button-action', 'click': () => hn.act(hn.api.linesBoth(target, minutesOf(mins.value)), _('Started.')).then(done) }, [ _('Start') ]),
 				E('h4', {}, [ _('Borrow the other line') ]),
@@ -336,7 +348,7 @@ return view.extend({
 					])
 				]))) : hn.empty(_('No schedule yet.')));
 			}).catch(() => box.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ])));
-			list();
+			later('schedule', list);
 			add('schedule', E('fieldset', {}, [
 				E('legend', {}, [ _('Times') ]),
 				E('p', { 'class': 'vx-hint' }, [ _('No internet on the chosen days between the two times. An end before the start runs past midnight.') ]),
@@ -383,12 +395,12 @@ return view.extend({
 				E('p', { 'class': 'vx-hint' }, [ _('Names of the sites and apps this kids device opened, kept for 7 days. Only names, never what was seen.') ]),
 				box
 			]));
-			show('');
+			later('sites', () => show(''));
 		}
 
 		// internet at night (owner 2026-11-22): every device and person, loaded when the sheet opens
 		const nbox = E('div', {}, [ E('p', { 'class': 'vx-hint' }, [ _('Checking…') ]) ]);
-		hn.api.nightUse(target).then(r => {
+		later('sites', () => hn.api.nightUse(target).then(r => {
 			const days = (r && r.days) || [];
 			if (!r || r.result === false) return nbox.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ]));
 			nbox.replaceChildren(days.length ? E('ul', { 'class': 'vx-list' }, days.map(x => E('li', {}, [
@@ -398,7 +410,7 @@ return view.extend({
 				]),
 				hn.badge(x.minutes >= 60 ? 'warn' : 'info', fmt.minutes(x.minutes))
 			]))) : hn.empty(_('Not used at night in the last 14 days.')));
-		}).catch(() => nbox.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ])));
+		}).catch(() => nbox.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ]))));
 		add('sites', E('fieldset', {}, [
 			E('legend', {}, [ _('Internet at night') ]),
 			E('p', { 'class': 'vx-hint' }, [ _('The minutes the internet was used between midnight and 6 in the morning, for the last 14 days. A minute counts only when something was really used, not a phone lying idle.') ]),
@@ -438,7 +450,8 @@ return view.extend({
 				others.map(x => E('option', { 'value': x.id }, [ hn.deviceName(x) ]))));
 			const res = (rs.reservations || []).filter(r => (d.macs || []).some(m => m.mac == r.mac))[0];
 			const fip = E('input', { 'id': 'vx-m-ip', 'type': 'text', 'dir': 'ltr', 'value': res ? res.ip : '', 'placeholder': '192.168.1.50' });
-			add('overview', E('fieldset', {}, [
+			// the technical details (MAC, IP) under More, not in the first tab
+			add('more', E('fieldset', {}, [
 				E('legend', {}, [ _('Device details') ]),
 				E('ul', { 'class': 'vx-list vx-macs' }, (d.macs || []).map(m => E('li', {}, [
 					E('dl', { 'class': 'vx-usage' }, [
@@ -450,7 +463,9 @@ return view.extend({
 			]));
 			add('more', E('fieldset', {}, [
 				E('legend', {}, [ _('More') ]),
-				E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.wake(d.id, ''), _('Start signal sent.')) }, [ _('Switch on (Wake-on-LAN)') ]),
+				// switching on over the network: computers and devices on a cable only (a phone cannot)
+				hn.isComputer(d) || (d.macs || []).some(m => m.link == 'lan') || (d.where && d.where.band == 'lan')
+					? E('button', { 'class': 'btn cbi-button', 'click': () => hn.act(hn.api.wake(d.id, ''), _('Start signal sent.')) }, [ _('Switch on (Wake-on-LAN)') ]) : '',
 				hn.field('vx-m-ip', _('Fixed address (empty = automatic)'), fip),
 				E('button', { 'class': 'btn cbi-button', 'click': () => {
 					const mac = (d.macs[0] || {}).mac;
@@ -473,7 +488,10 @@ return view.extend({
 			E('button', { 'class': 'btn cbi-button small vx-sheet-close', 'aria-label': _('Close', 'Virox'), 'click': ui.hideModal }, [ '✕' ]),
 			E('div', { 'class': 'vx-more' }, [ hn.tabs([
 				[ 'overview', _('Overview') ], [ 'net', _('Internet') ], [ 'limits', _('Limits') ], [ 'schedule', _('Times') ], [ 'sites', _('Sites') ], [ 'more', _('More') ]
-			].filter(t => tabsOf[t[0]].length).map(t => ({ id: t[0], label: t[1], pane: E('div', {}, tabsOf[t[0]]) }))) ]),
+			].filter(t => tabsOf[t[0]].length).map(t => ({ id: t[0], label: t[1], pane: () => {
+				lazyOf[t[0]].forEach(fn => { try { fn(); } catch (e) {} });
+				return E('div', {}, tabsOf[t[0]]);
+			} }))) ]),
 			E('div', { 'class': 'right' }, [ E('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, [ _('Close', 'Virox') ]) ])
 		]);
 		// the side sheet of the main router's pages (on the side away from the menu)

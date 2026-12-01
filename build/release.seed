@@ -18,14 +18,14 @@ CONFIG_PACKAGE_kmod-sched-core=y
 CONFIG_PACKAGE_kmod-sched-cake=y
 CONFIG_PACKAGE_kmod-sched-ctinfo=y
 CONFIG_PACKAGE_kmod-ifb=y
-CONFIG_PACKAGE_sqm-scripts=y
-CONFIG_PACKAGE_luci-app-sqm=y
+# CONFIG_PACKAGE_sqm-scripts is not set
+# CONFIG_PACKAGE_luci-app-sqm is not set
 CONFIG_PACKAGE_kmod-usb-storage=y
 CONFIG_PACKAGE_kmod-usb-storage-uas=y
 CONFIG_PACKAGE_kmod-fs-ext4=y
 CONFIG_PACKAGE_kmod-fs-vfat=y
 CONFIG_PACKAGE_block-mount=y
-CONFIG_PACKAGE_kexec-tools=y
+# CONFIG_PACKAGE_kexec-tools is not set
 CONFIG_PACKAGE_lg7200-base=y
 CONFIG_PACKAGE_luci-theme-virox=y
 CONFIG_PACKAGE_luci-theme-virox-vantage=y
@@ -47,7 +47,7 @@ CONFIG_PACKAGE_luci-ssl=y
 CONFIG_LUCI_LANG_ar=y
 CONFIG_PACKAGE_luci-i18n-base-ar=y
 CONFIG_PACKAGE_luci-i18n-firewall-ar=y
-CONFIG_PACKAGE_luci-i18n-sqm-ar=y
+# CONFIG_PACKAGE_luci-i18n-sqm-ar is not set
 CONFIG_PACKAGE_luci-i18n-package-manager-ar=y
 # Repeater under a router that is not a Virox (15.4 item 1), when it does not take a 4-address client
 CONFIG_PACKAGE_relayd=y

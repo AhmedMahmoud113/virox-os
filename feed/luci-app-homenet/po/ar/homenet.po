@@ -4107,3 +4107,123 @@ msgstr "يتوقف الإنترنت على هذا الخط من 3 إلى 5 دق�
 
 msgid "The modem is restarting. It is back in a few minutes."
 msgstr "المودم يعيد التشغيل. يعود خلال دقائق."
+
+msgid "The modem connects (automatic)"
+msgstr "المودم يتصل (تلقائي)"
+
+msgid "This router connects (PPPoE)"
+msgstr "هذا الراوتر يتصل (PPPoE)"
+
+msgid "From the internet company, with its ending (for example @tedata.net.eg)."
+msgstr "من شركة الإنترنت، مع نهايته (مثلًا ‎@tedata.net.eg)."
+
+msgid "How this line connects"
+msgstr "طريقة اتصال الخط"
+
+msgid "Automatic: the modem connects to the company and this router takes the internet from it. PPPoE: put the modem in bridge mode first, then this router connects with the user name and password of the line; games and calls go through one router instead of two. The line stops for a few seconds when you save."
+msgstr "تلقائي: المودم يتصل بالشركة وهذا الراوتر يأخذ الإنترنت منه. PPPoE: حوّل المودم إلى وضع الجسر (Bridge) أولًا، ثم يتصل هذا الراوتر باسم المستخدم وكلمة مرور الخط، فتمر الألعاب والمكالمات عبر راوتر واحد بدل اثنين. يتوقف الخط بضع ثوانٍ عند الحفظ."
+
+msgid "The address of this modem is not known, so the router cannot read it in bridge mode."
+msgstr "عنوان هذا المودم غير معروف، فلا يستطيع الراوتر قراءته في وضع الجسر."
+
+msgid "Type the user name and password of the line."
+msgstr "اكتب اسم المستخدم وكلمة مرور الخط."
+
+msgid "Change how this line connects?"
+msgstr "تغيير طريقة اتصال هذا الخط؟"
+
+msgid "The internet on this line stops for a few seconds. If it does not come back, choose Automatic again."
+msgstr "يتوقف الإنترنت على هذا الخط بضع ثوانٍ. إذا لم يعد، اختر «تلقائي» مرة أخرى."
+
+msgid "Saved. The line connects again in a few seconds."
+msgstr "تم الحفظ. يتصل الخط من جديد خلال ثوانٍ."
+
+msgid "Choose how this line connects."
+msgstr "اختر طريقة اتصال هذا الخط."
+
+msgid "Line for games and calls"
+msgstr "خط الألعاب والمكالمات"
+
+msgid "Games, Discord and other voice and video calls of every device go over this line, while downloads, YouTube and browsing stay on the device's own line. Choose the line with the better ping. If that line goes down or its package ends, they go back to the device's line. Some torrent programs also count as calls."
+msgstr "الألعاب وديسكورد ومكالمات الصوت والفيديو لكل الأجهزة تمر على هذا الخط، بينما يبقى التحميل ويوتيوب والتصفح على خط الجهاز نفسه. اختر الخط ذا البنج الأفضل. إذا انقطع هذا الخط أو انتهت باقته، تعود إلى خط الجهاز. بعض برامج التورنت تُحسب كمكالمات أيضًا."
+
+msgid "Reconnect this line?"
+msgstr "إعادة اتصال هذا الخط؟"
+
+msgid "The router drops the connection and connects again, without restarting the modem. The line stops for a few seconds to a minute; its devices move to the other line meanwhile."
+msgstr "الراوتر يقطع الاتصال ويتصل من جديد بدون إعادة تشغيل المودم. يتوقف الخط من ثوانٍ إلى دقيقة، وتنتقل أجهزته إلى الخط الآخر في هذه الأثناء."
+
+msgid "Reconnecting. The line is back in a few seconds."
+msgstr "جارٍ إعادة الاتصال. يعود الخط خلال ثوانٍ."
+
+msgid "Changing the renewal day counts again from the last such day."
+msgstr "تغيير يوم التجديد يعيد الحساب من آخر يوم تجديد بالتاريخ الجديد."
+
+msgid "Since %s (renews on day %s)"
+msgstr "من %s (يتجدد يوم %s)"
+
+msgid "Last cycle"
+msgstr "الدورة السابقة"
+
+msgid "Counted from %s only, when the router started counting."
+msgstr "محسوبة من %s فقط، من وقت ما بدأ الراوتر يحسب."
+
+msgid "%s (%s to %s)"
+msgstr "%s (من %s إلى %s)"
+
+msgid "Last cycle: %s (%s to %s)"
+msgstr "الدورة السابقة: %s (من %s إلى %s)"
+
+msgid "Arrange the channels"
+msgstr "ترتيب القنوات"
+
+msgid "2.4 GHz has only three channels that do not disturb each other (1, 6 and 11). Every unit listens for a few seconds, then units that hear each other get different channels; only units that hear each other least share one. 5 GHz already has a channel for each unit."
+msgstr "في شبكة 2.4 جيجاهرتز ثلاث قنوات فقط لا تتداخل (1 و6 و11). يستمع كل جهاز بضع ثوانٍ، ثم تأخذ الأجهزة التي يسمع بعضها بعضًا قنوات مختلفة، ولا تشترك في قناة إلا الأجهزة الأبعد عن بعضها. أما شبكة 5 جيجاهرتز فلكل جهاز فيها قناته."
+
+msgid "Arrange the channels?"
+msgstr "ترتيب القنوات؟"
+
+msgid "Each unit leaves its channel for about 3 seconds to listen, then 2.4 GHz restarts for a few seconds on the units whose channel changes."
+msgstr "يترك كل جهاز قناته نحو 3 ثوانٍ ليستمع، ثم تتوقف شبكة 2.4 جيجاهرتز بضع ثوانٍ على الأجهزة التي تتغير قناتها."
+
+msgid "Arrange"
+msgstr "رتّب"
+
+msgid "Measuring started."
+msgstr "بدأ القياس."
+
+msgid "Measuring: each unit listens to the others for a few seconds. This takes up to two minutes."
+msgstr "جارٍ القياس: يستمع كل جهاز إلى الأجهزة الأخرى بضع ثوانٍ. يستغرق ذلك حتى دقيقتين."
+
+msgid "Arranged at %s:"
+msgstr "رُتّبت في الساعة %s:"
+
+msgid "channel %s"
+msgstr "القناة %s"
+
+msgid "not measured, its channel stays"
+msgstr "لم يُقَس، وتبقى قناته كما هي"
+
+msgid "(was %s)"
+msgstr "(كانت %s)"
+
+msgid "Shares it with %s, which it hears at %s dBm."
+msgstr "يشترك فيها مع %s، ويسمعه بقوة %s dBm."
+
+msgid "No other unit that it hears is on this channel."
+msgstr "لا يوجد على هذه القناة جهاز آخر يسمعه."
+
+msgid "Some access points did not answer in time (off, or an older version): their channel comes from what the others hear."
+msgstr "بعض نقاط الوصول لم ترد في الوقت (مطفأة أو بإصدار أقدم)، فحُددت قناتها مما تسمعه الأجهزة الأخرى."
+
+msgid "The wireless link between Virox routers is on: every unit then uses one 5 GHz channel. Turn it off to arrange the channels."
+msgstr "الربط اللاسلكي بين أجهزة Virox يعمل، وفيه تستخدم كل الأجهزة قناة 5 جيجاهرتز واحدة. أوقفه لترتيب القنوات."
+
+msgid "No access point is joined yet."
+msgstr "لم تنضم أي نقطة وصول بعد."
+
+msgid "No unit could measure. Try again in a minute."
+msgstr "لم يتمكن أي جهاز من القياس. حاول مرة أخرى بعد دقيقة."
+
+msgid "Connection"
+msgstr "طريقة الاتصال"
