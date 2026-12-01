@@ -12,6 +12,21 @@
 'require baseclass';
 'require ui';
 
+// owner 2026-12-02: a page of the router left open, even in the background, keeps the sign-in.
+// LuCI ends a session after an hour without a call; one small call every 4 minutes renews it.
+// Off on this browser when "Stay signed in" is off (Settings, Display and language).
+(function () {
+	if (window.vxKeepAlive) return;
+	window.vxKeepAlive = window.setInterval(function () {
+		var on = true;
+		try { on = window.localStorage.getItem('vx-keep') !== '0'; } catch (e) {}
+		if (!on || !L.env || !L.env.sessionid) return;
+		L.require('rpc').then(function (rpc) {
+			return rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ] })('uci', 'luci', 'read');
+		}).catch(function () {});
+	}, 240000);
+})();
+
 const SIMPLE = [ 'home', 'devices', 'map', 'usage', 'control', 'internet', 'wifi', 'wake', 'settings', 'me' ];
 // owner 2026-11-29 (docs: sitemap-proposed.md): the map is a part of Devices and the computers a
 // part of Settings; their pages stay, reached from those parts, not from the top of the menu

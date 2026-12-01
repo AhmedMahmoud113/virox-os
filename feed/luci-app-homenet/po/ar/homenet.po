@@ -4251,3 +4251,21 @@ msgstr "ضبط التحميل أيضًا: %s"
 
 msgid "A big download (an update, a film) then no longer raises the ping of games and calls: the router keeps the download just under the speed of the line. The top download speed is about a tenth lower."
 msgstr "عندئذ لا يرفع التحميل الكبير (تحديث أو فيلم) زمن الاستجابة في الألعاب والمكالمات، لأن الراوتر يُبقي التحميل أقل قليلًا من سرعة الخط. تقل أعلى سرعة تحميل بنحو العُشر."
+
+msgid "Who used it since %s"
+msgstr "من استخدمه منذ %s"
+
+msgid "The router counted by device from %s; the days before and a correction with the company figure are in the line total only."
+msgstr "بدأ الراوتر العد لكل جهاز من %s؛ الأيام التي قبله وتصحيح العداد برقم الشركة محسوبة في إجمالي الخط فقط."
+
+msgid "Stay signed in while a page is open"
+msgstr "البقاء مسجّل الدخول ما دامت صفحة مفتوحة"
+
+msgid "On this device: the router does not sign you out while one of its pages is open, even in the background. To keep the password, accept the browser's offer when you sign in."
+msgstr "على هذا الجهاز: لا يُخرجك الراوتر ما دامت إحدى صفحاته مفتوحة، حتى في الخلفية. لحفظ كلمة المرور، وافق على عرض المتصفح عند تسجيل الدخول."
+
+msgid "Open the router by name"
+msgstr "فتح الراوتر بالاسم"
+
+msgid "From any device at home. As an icon on the phone: in the browser menu choose \"Add to Home Screen\"."
+msgstr "من أي جهاز في البيت. وكأيقونة على الهاتف: من قائمة المتصفح اختر \"إضافة إلى الشاشة الرئيسية\"."

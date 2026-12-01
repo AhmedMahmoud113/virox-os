@@ -44,7 +44,39 @@ return view.extend({
 
 	// two lines (sitemap-proposed.md, owner 2026-11-29): the package of each line, and its correction
 	// with the company figure, here only (the Internet page keeps the line's settings)
-	linesCard(ls) {
+	// who used one line in its cycle (owner 2026-12-02: "how much one person used in one cycle"): the
+	// per-line day records (usage-lines.tsv through usage_range) from the line's renewal day to today,
+	// by person, and the devices of nobody one by one. A correction with the company figure is not
+	// split by person, so the list can add up to less than the line's total.
+	lineWho(l, dv, pp) {
+		const box = E('div', { 'class': 'vx-line-who' }, [ E('p', { 'class': 'vx-hint' }, [ _('Checking…') ]) ]);
+		const d0 = new Date(), today = '%04d-%02d-%02d'.format(d0.getFullYear(), d0.getMonth() + 1, d0.getDate());
+		const devs = (dv && dv.devices) || [], people = (pp && pp.people) || [];
+		hn.api.usageRange('', l.cycle_start, today).then(r => {
+			if (!r || r.result === false) return box.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ]));
+			const on = x => { const v = (x.lines || {})[String(l.id)]; return v ? v.up + v.down : 0; };
+			const byP = {}, rows = [];
+			(r.devices || []).forEach(x => {
+				const b = on(x); if (!b) return;
+				const d = devs.filter(y => y.id == x.id)[0];
+				if (d && d.person) byP[d.person] = (byP[d.person] || 0) + b;
+				else rows.push({ name: d ? hn.deviceName(d) : (x.id == 'guest' ? _('Guests') : (x.id == 'unknown' ? _('Unknown', 'Virox') : x.id)), b });
+			});
+			Object.keys(byP).forEach(k => { const q = people.filter(y => y.id == k)[0]; rows.push({ name: q ? q.name : k, b: byP[k], person: true }); });
+			rows.sort((a, b) => b.b - a.b);
+			const total = rows.reduce((t, x) => t + x.b, 0) || 1, first = ((r.days || [])[0] || {}).day;
+			box.replaceChildren(
+				E('h5', {}, [ fmt.sentence(_('Who used it since %s'), [ fmt.date(l.cycle_start) ]) ]),
+				rows.length ? E('ul', { 'class': 'vx-list' }, rows.slice(0, 30).map(x => E('li', {}, [
+					E('span', { 'class': 'vx-name' }, [ x.person ? E('b', {}, [ fmt.name(x.name) ]) : fmt.name(x.name) ]),
+					E('span', {}, [ fmt.bytes(x.b), ' ', E('span', { 'class': 'vx-hint' }, [ fmt.percent(x.b * 100 / total) ]) ]) ]))) : hn.empty(_('No usage in this cycle yet.')),
+				first && first > l.cycle_start ? E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('The router counted by device from %s; the days before and a correction with the company figure are in the line total only.'), [ fmt.date(first) ]) ]) : ''
+			);
+		}).catch(() => box.replaceChildren(E('p', { 'class': 'vx-hint' }, [ _('The list could not be read.') ])));
+		return box;
+	},
+
+	linesCard(ls, dv, pp) {
 		const card = l => {
 			const pkg = l.package_mb * fmt.MB, used = l.used_mb * fmt.MB;
 			const pct = l.package_mb ? Math.min(100, Math.round(l.used_mb * 100 / l.package_mb)) : 0;
@@ -70,7 +102,8 @@ return view.extend({
 				l.cycle_start ? E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('Since %s (renews on day %s)'), [ fmt.date(l.cycle_start), fmt.ltr(String(l.renew_day || 1)) ]) ]) : '',
 				l.prev && (l.prev.used_mb || l.prev.complete) ? E('p', {}, [
 					fmt.sentence(_('Last cycle: %s (%s to %s)'), [ fmt.bytes(l.prev.used_mb * fmt.MB), fmt.date(l.prev.start), fmt.date(l.prev.end) ]),
-					l.prev.complete ? '' : E('span', { 'class': 'vx-hint' }, [ ' ', fmt.sentence(_('Counted from %s only, when the router started counting.'), [ fmt.date(l.prev.from) ]) ]) ]) : ''
+					l.prev.complete ? '' : E('span', { 'class': 'vx-hint' }, [ ' ', fmt.sentence(_('Counted from %s only, when the router started counting.'), [ fmt.date(l.prev.from) ]) ]) ]) : '',
+				l.cycle_start && dv ? this.lineWho(l, dv, pp) : ''
 			]);
 		};
 		return hn.card(_('Per line'), [ E('div', { 'class': 'vx-lines-use' }, ls.lines.map(card)) ]);
@@ -255,8 +288,8 @@ return view.extend({
 				{ id: 'devices', label: _('By device'), pane: () => this.whoCard(dv, pp, 'devices') },
 				{ id: 'people', label: _('By person'), pane: () => this.whoCard(dv, pp, 'people') },
 				// one line: the house package and the line's own cycle (owner 2026-12-01)
-				{ id: 'lines', label: two ? _('By line') : _('Package'), pane: () => two ? this.linesCard(ls)
-					: E('div', {}, [ this.packageCard(us), ls && (ls.lines || []).length ? this.linesCard(Object.assign({}, ls, { lines: ls.lines.slice(0, 1) })) : '' ]) }
+				{ id: 'lines', label: two ? _('By line') : _('Package'), pane: () => two ? this.linesCard(ls, dv, pp)
+					: E('div', {}, [ this.packageCard(us), ls && (ls.lines || []).length ? this.linesCard(Object.assign({}, ls, { lines: ls.lines.slice(0, 1) }), dv, pp) : '' ]) }
 			], [ 'devices', 'people', 'lines' ].indexOf((location.hash || '').slice(1)) >= 0 ? location.hash.slice(1) : null),
 			this.rangeCard(dv, pp, us), this.daysCard(us)
 		]);

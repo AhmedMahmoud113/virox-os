@@ -1456,6 +1456,20 @@ return view.extend({
 				th.accent_custom ? E('button', { 'class': 'btn cbi-button', 'click': () => save({ accent: 'default' }) }, [ _('Default colour') ]) : ''
 			])
 		];
+		// owner 2026-12-02: stay signed in while a page is open (this browser; the menus renew the
+		// session), and the router by name and as an icon on the phone
+		const keep = E('input', { 'type': 'checkbox', 'role': 'switch', 'aria-label': _('Stay signed in while a page is open') });
+		try { keep.checked = window.localStorage.getItem('vx-keep') !== '0'; } catch (e) { keep.checked = true; }
+		keep.addEventListener('change', () => {
+			delete keep.dataset.vxDirty;
+			try { window.localStorage.setItem('vx-keep', keep.checked ? '1' : '0'); } catch (e) {}
+			hn.notify(_('Saved.'), 'success');
+		});
+		const host = ((document.title || '').split(' | ')[0] || 'virox').trim().toLowerCase();
+		body.push(
+			hn.row(_('Stay signed in while a page is open'), _('On this device: the router does not sign you out while one of its pages is open, even in the background. To keep the password, accept the browser\'s offer when you sign in.'), keep),
+			/^[a-z0-9-]+$/.test(host) ? hn.row(_('Open the router by name'), _('From any device at home. As an icon on the phone: in the browser menu choose "Add to Home Screen".'), E('b', {}, [ fmt.ltr('http://' + host + '.lan') ])) : ''
+		);
 		if (part == 'display')
 			return hn.card(_('Display and language'), body, { 'id': 'vx-display' });
 		body.length = 0;

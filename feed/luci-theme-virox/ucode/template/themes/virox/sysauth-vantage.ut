@@ -64,6 +64,11 @@ html[data-darkmode="true"] { --accent: {{ (acc == a) ? `color-mix(in srgb, ${a} 
 </style>
 {% endif %}
 <link rel="icon" href="/luci-static/virox-vantage/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/luci-static/virox/apple-touch-icon.png">
+<link rel="manifest" href="/luci-static/virox/manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Virox">
 </head>
 <body class="vt-login-page" data-page="{{ entityencode(join('-', ctx.request_path), true) }}">
 {% if (nopass && !fuser): %}
@@ -88,7 +93,7 @@ html[data-darkmode="true"] { --accent: {{ (acc == a) ? `color-mix(in srgb, ${a} 
 		<div class="vt-login-error" role="alert" data-t="error">{{ t.error }}</div>
 {% endif %}
 		<form method="post" class="vt-login-form">
-			<input type="hidden" name="luci_username" value="root">
+			<input type="text" name="luci_username" value="root" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;inline-size:1px;block-size:1px;opacity:0;pointer-events:none;overflow:hidden">
 			<label class="vt-field" for="luci_password">
 				<span class="vt-field-label" data-t="label">{{ t.label }}</span>
 				<span class="vx-pw-wrap">

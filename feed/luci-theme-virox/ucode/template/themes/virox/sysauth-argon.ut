@@ -48,7 +48,7 @@
 				{% if (fuser): %}
 				<div class="errorbox" role="alert" data-t="error">{{ t.error }}</div>
 				{% endif %}
-				<input type="hidden" name="luci_username" value="root">
+				<input type="text" name="luci_username" value="root" autocomplete="username" tabindex="-1" aria-hidden="true" style="position:absolute;inline-size:1px;block-size:1px;opacity:0;pointer-events:none;overflow:hidden">
 				<div class="input-container">
 					<label for="luci_password" class="vx-label" data-t="label">{{ t.label }}</label>
 					<div class="input-group pass-icon vx-pw-wrap">

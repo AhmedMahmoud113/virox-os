@@ -149,6 +149,11 @@
 	<meta name="theme-color" content="{{ bar_color }}">
 	{% endif %}
 	<link rel="icon" href="{{ media }}/logo.svg" sizes="any">
+	<link rel="apple-touch-icon" href="{{ media }}/apple-touch-icon.png">
+	<link rel="manifest" href="{{ media }}/manifest.json">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-title" content="Virox">
 	<link rel="stylesheet" href="{{ media }}/css/cascade.css?v={{ css_version }}">
 	<link rel="stylesheet" href="{{ media }}/virox.css?v={{ vx_version }}">
 	<style title="text/css">

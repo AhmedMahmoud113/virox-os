@@ -8,6 +8,21 @@
 // rail (the Virox pages, then "Advanced settings"; the complete menu has "Simple menu"), menu
 // titles in their own translation context, Latin and number runs in Arabic text isolated
 // (BUILD-PLAN 10a item 2), no online update check. Changes made by tools/vantage-patch.py.
+// owner 2026-12-02: a page of the router left open, even in the background, keeps the sign-in.
+// LuCI ends a session after an hour without a call; one small call every 4 minutes renews it.
+// Off on this browser when "Stay signed in" is off (Settings, Display and language).
+(function () {
+	if (window.vxKeepAlive) return;
+	window.vxKeepAlive = window.setInterval(function () {
+		var on = true;
+		try { on = window.localStorage.getItem('vx-keep') !== '0'; } catch (e) {}
+		if (!on || !L.env || !L.env.sessionid) return;
+		L.require('rpc').then(function (rpc) {
+			return rpc.declare({ object: 'session', method: 'access', params: [ 'scope', 'object', 'function' ] })('uci', 'luci', 'read');
+		}).catch(function () {});
+	}, 240000);
+})();
+
 const VX_SIMPLE = [ 'home', 'devices', 'usage', 'control', 'internet', 'wifi', 'settings', 'me' ];
 // owner 2026-11-29 (sitemap-proposed.md): the map is a part of Devices and the computers a part of
 // Settings; their pages open from there and keep the simple menu
