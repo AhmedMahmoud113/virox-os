@@ -220,6 +220,9 @@ apply() {
 		echo "add table inet homenet"
 		echo "add set inet homenet dns_guard { type ether_addr; }"
 		echo "add set inet homenet doh_v4 { type ipv4_addr; flags interval; auto-merge; }"
+		# devices that tried their own encrypted DNS lately (owner 2026-12-01: an iPhone with AdGuard
+		# DNS had no internet in kids mode and nothing said why); read by virox.homenet devices
+		echo "add set inet homenet doh_seen { type ether_addr; flags dynamic, timeout; timeout 10m; }"
 		echo "add chain inet homenet dns_redirect { type nat hook prerouting priority -105; policy accept; }"
 		echo "add chain inet homenet dns_guard_fw { type filter hook forward priority -5; policy accept; }"
 		for p in $(cut -f1 "$T.macs" | sort -u); do
@@ -232,8 +235,8 @@ apply() {
 		if [ -s "$T.macs" ]; then
 			echo "add element inet homenet dns_guard { $(cut -f2 "$T.macs" | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g') }"
 			echo "add element inet homenet doh_v4 { $(grep -v '^#' "$SHARE/doh-servers.txt" | grep . | tr '\n' ',' | sed 's/,$//; s/,/, /g') }"
-			echo "add rule inet homenet dns_guard_fw iifname \"$lan\" ether saddr @dns_guard meta l4proto { tcp, udp } th dport 853 counter drop comment \"P8 DNS-over-TLS\""
-			echo "add rule inet homenet dns_guard_fw iifname \"$lan\" ether saddr @dns_guard ip daddr @doh_v4 meta l4proto { tcp, udp } th dport 443 counter drop comment \"P8 DNS-over-HTTPS\""
+			echo "add rule inet homenet dns_guard_fw iifname \"$lan\" ether saddr @dns_guard meta l4proto { tcp, udp } th dport 853 update @doh_seen { ether saddr } counter drop comment \"P8 DNS-over-TLS\""
+			echo "add rule inet homenet dns_guard_fw iifname \"$lan\" ether saddr @dns_guard ip daddr @doh_v4 meta l4proto { tcp, udp } th dport 443 update @doh_seen { ether saddr } counter drop comment \"P8 DNS-over-HTTPS\""
 		fi
 		for p in $(cut -f1 "$T.macs" | sort -u); do
 			macs="$(awk -F '\t' -v p="$p" '$1 == p { printf "%s%s", (n++ ? ", " : ""), $2 }' "$T.macs")"

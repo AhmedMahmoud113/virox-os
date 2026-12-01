@@ -3,7 +3,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=homenet-dualwan
 PKG_VERSION:=0.9.0
-PKG_RELEASE:=19
+PKG_RELEASE:=20
 PKG_LICENSE:=LicenseRef-PolyForm-Noncommercial-1.0.0
 
 include $(INCLUDE_DIR)/package.mk

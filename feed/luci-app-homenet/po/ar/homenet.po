@@ -4227,3 +4227,27 @@ msgstr "لم يتمكن أي جهاز من القياس. حاول مرة أخر�
 
 msgid "Connection"
 msgstr "طريقة الاتصال"
+
+msgid "Own DNS closed"
+msgstr "DNS خاص مغلق"
+
+msgid "This device uses its own private DNS (for example AdGuard or 1.1.1.1). The filter closes it, so the internet may not work on this device. Remove that setting on the device: on an iPhone in Settings, General, VPN and Device Management, then DNS; or turn off DNS in the app that set it."
+msgstr "يستخدم هذا الجهاز DNS خاصًا به (مثل AdGuard أو 1.1.1.1). الفلتر يغلقه، لذلك قد لا يعمل الإنترنت على هذا الجهاز. احذف هذا الإعداد من الجهاز: في الآيفون من الإعدادات، ثم عام، ثم VPN وإدارة الجهاز، ثم DNS؛ أو أوقف DNS في التطبيق الذي ضبطه."
+
+msgid "Address from another network"
+msgstr "عنوان من شبكة أخرى"
+
+msgid "This device has a fixed address from another network (%s), so it cannot reach the internet or the other devices, and its phone app does not work. In the device's own network settings (on its screen or in its program), choose an automatic address (DHCP). Or give it a fixed address in this network: the same first three numbers as the router (%s) and a free last number."
+msgstr "لهذا الجهاز عنوان ثابت من شبكة أخرى (%s)، لذلك لا يصل إلى الإنترنت ولا إلى الأجهزة الأخرى، ولا يعمل تطبيقه على الهاتف. من إعدادات الشبكة في الجهاز نفسه (على شاشته أو في برنامجه) اختر العنوان التلقائي (DHCP). أو أعطه عنوانًا ثابتًا في هذه الشبكة: الأرقام الثلاثة الأولى نفسها التي في عنوان الراوتر (%s)، ورقمًا أخيرًا غير مستخدم."
+
+msgid "Address by name"
+msgstr "العنوان بالاسم"
+
+msgid "Hold the download too"
+msgstr "ضبط التحميل أيضًا"
+
+msgid "Hold the download too: %s"
+msgstr "ضبط التحميل أيضًا: %s"
+
+msgid "A big download (an update, a film) then no longer raises the ping of games and calls: the router keeps the download just under the speed of the line. The top download speed is about a tenth lower."
+msgstr "عندئذ لا يرفع التحميل الكبير (تحديث أو فيلم) زمن الاستجابة في الألعاب والمكالمات، لأن الراوتر يُبقي التحميل أقل قليلًا من سرعة الخط. تقل أعلى سرعة تحميل بنحو العُشر."

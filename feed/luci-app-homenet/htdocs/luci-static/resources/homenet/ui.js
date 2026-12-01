@@ -144,6 +144,7 @@ const api = {
 	lineTuneState: rpc.declare({ object: 'virox.lines', method: 'tune_state', params: [ 'id' ] }),
 	lineModem: rpc.declare({ object: 'virox.lines', method: 'modem_open', params: [ 'id' ] }),
 	lineReconnect: rpc.declare({ object: 'virox.lines', method: 'reconnect', params: [ 'id' ] }),
+	lineShapeDown: rpc.declare({ object: 'virox.lines', method: 'set_shape_down', params: [ 'id', 'on' ] }),
 	lineAccess: rpc.declare({ object: 'virox.lines', method: 'set_access', params: [ 'id', 'proto', 'username', 'password' ] }),
 	modemLogin: rpc.declare({ object: 'virox.lines', method: 'modem_login', params: [ 'id', 'user', 'password' ] }),
 	modemForget: rpc.declare({ object: 'virox.lines', method: 'modem_forget', params: [ 'id' ] }),
@@ -527,10 +528,11 @@ function notify(text, kind) {
 // the button the user just pressed, so act() can show it as busy (guideline 6.1 and audit item 15:
 // no pending state let a double tap send the request twice). Safari does not focus a pressed button,
 // so the click itself is remembered.
-let lastPress = null;
+let lastPress = null, viewPress = null;
 document.addEventListener('click', ev => {
 	const b = ev.target && ev.target.closest ? ev.target.closest('button, .btn') : null;
 	lastPress = b ? { el: b, at: Date.now() } : null;
+	if (b && b.closest('#view')) viewPress = { el: b, at: Date.now() };
 }, true);
 function busy(el) {
 	if (!el || el.getAttribute('aria-busy') == 'true') return () => {};
@@ -553,10 +555,12 @@ document.addEventListener('click', ev => { if (ev.target && ev.target.id == 'mod
 // run an API write; show the translated error, or the success text; resolve to the result
 function act(promise, okText) {
 	const done = busy(lastPress && Date.now() - lastPress.at < 1000 ? lastPress.el : null);
+	const from = viewPress && Date.now() - viewPress.at < 120000 ? viewPress.el : null;
 	lastPress = null;
 	return Promise.resolve(promise).then(r => {
 		done();
 		if (r && r.result === false) { notify(errorText(r.error), 'danger'); return r; }
+		saved(from);
 		if (okText) notify(okText, 'success');
 		// the page shows the result by itself (no F5): see refresh()
 		refresh();
@@ -572,31 +576,75 @@ function act(promise, okText) {
 // effect takes a few seconds, e.g. Wi-Fi restarting) replaces an earlier one, so one action draws
 // once. Never while a sheet (modal) is open: tried again when it is closed.
 let curView = null, viewPolls = [], refreshTimer = null, refreshing = false;
+
+// Owner 2026-12-01: "the page refreshes while I work and I lose what I did, the lines page most".
+// A redraw replaced the folds (closed again), the choices made with buttons (colour) and the
+// results shown on the page. Now: a field the owner changed is marked (input/change, or a choice
+// button); the redraw waits while a field has the focus, and afterwards puts back the open folds
+// and every changed field that is not saved yet. The 20 s refresh waits 1 minute after the owner
+// last touched the page and never runs over an unsaved change.
+let lastTouch = 0;
+const inView = t => t && t.closest && t.closest('#view');
+[ 'pointerdown', 'keydown' ].forEach(n => document.addEventListener(n, ev => { if (inView(ev.target)) lastTouch = Date.now(); }, true));
+const markDirty = ev => {
+	const t = ev.target;
+	if (inView(t) && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) { t.dataset.vxDirty = '1'; lastTouch = Date.now(); }
+};
+document.addEventListener('input', markDirty, true);
+document.addEventListener('change', markDirty, true);
+// after a successful action: the fields of the part whose button was pressed are saved
+function saved(btn) {
+	const part = btn && btn.isConnected && (btn.closest('details') || btn.closest('.vx-card') || btn.closest('section'));
+	if (part) part.querySelectorAll('[data-vx-dirty]').forEach(f => { delete f.dataset.vxDirty; });
+}
+function fieldBusy(vp) {
+	const a = document.activeElement;
+	return a && vp.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type != 'checkbox' && a.type != 'radio';
+}
+function foldKeys(vp) {
+	const seen = {};
+	return [...vp.querySelectorAll('details')].map(d => {
+		const sm = d.querySelector('summary'), t = sm ? sm.textContent : '';
+		seen[t] = (seen[t] || 0) + 1;
+		return [ t + '\u0001' + seen[t], d ];
+	});
+}
+// what is open or changed now; null when a changed field cannot be found again (no id)
+function keepState(vp) {
+	const open = {}, fields = [];
+	foldKeys(vp).forEach(([ k, d ]) => { open[k] = d.open; });
+	for (const f of vp.querySelectorAll('[data-vx-dirty]')) {
+		if (!f.id) return null;
+		fields.push([ f.id, f.classList.contains('vx-seg') ? { seg: f.dataset.value }
+			: (f.type == 'checkbox' || f.type == 'radio' ? { on: f.checked } : { v: f.value }) ]);
+	}
+	return { open, fields };
+}
+function putState(vp, st) {
+	if (!st) return;
+	foldKeys(vp).forEach(([ k, d ]) => { if (k in st.open) d.open = st.open[k]; });
+	st.fields.forEach(([ id, x ]) => {
+		const f = document.getElementById(id);
+		if (!f || !vp.contains(f)) return;
+		if ('seg' in x) { const b = [...f.querySelectorAll('[data-v]')].filter(b => b.dataset.v == x.seg)[0]; if (b) b.click(); }
+		else if ('on' in x) f.checked = x.on;
+		else f.value = x.v;
+		f.dataset.vxDirty = '1';
+	});
+}
 function page(v) {
 	curView = v;
 	// pages without their own poll get their data again every 20 s while they are shown (owner
-	// 2026-11-24: "updates without refresh"); never while a window is open, a field has the focus or
-	// holds an unsaved change (redraw would lose it)
+	// 2026-11-24: "updates without refresh"); not while a window is open, while the owner works on
+	// the page (a touch in the last minute) or while a change is not saved
 	clearInterval(autoTimer);
-	snapLater();
 	autoTimer = setInterval(() => {
 		if (document.hidden || refreshing || curView !== v || viewPolls.length) return;
 		const vp = document.getElementById('view');
 		if (!vp || document.body.classList.contains('modal-overlay-active')) return;
-		const a = document.activeElement;
-		if (a && vp.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return;
-		// fields as drawn (a snapshot just after drawing: switches set by code after drawing are not
-		// changes); anything different is the owner's unsaved work
-		if (fieldsSig(vp) == fieldsSnap) Promise.resolve(redraw()).then(snapLater);
+		if (Date.now() - lastTouch < 60000 || fieldBusy(vp) || vp.querySelector('[data-vx-dirty]')) return;
+		redraw();
 	}, 20000);
-}
-function fieldsSig(vp) {
-	return [...vp.querySelectorAll('input, select, textarea')].map(f =>
-		f.type == 'checkbox' || f.type == 'radio' ? (f.checked ? '1' : '0') : f.value).join('\u0001');
-}
-let fieldsSnap = null;
-function snapLater() {
-	setTimeout(() => { const vp = document.getElementById('view'); fieldsSnap = vp ? fieldsSig(vp) : null; }, 1500);
 }
 let autoTimer = null;
 function refresh(ms) {
@@ -607,9 +655,13 @@ function redraw() {
 	const v = curView, vp = document.getElementById('view');
 	if (!v || !vp || refreshing) return;
 	if (document.body.classList.contains('modal-overlay-active')) return refresh(1500);
+	// the owner is typing: after the field is left
+	if (fieldBusy(vp)) return refresh(3000);
+	const st = keepState(vp);
+	if (!st) return refresh(5000);
 	const y = window.scrollY;
 	refreshing = true;
-	const done = () => { refreshing = false; window.scrollTo(0, y); };
+	const done = () => { refreshing = false; putState(vp, st); window.scrollTo(0, y); };
 	if (typeof v.reload == 'function')
 		return Promise.resolve(v.reload()).then(done, done);
 	return Promise.resolve(v.load()).then(d => {
@@ -711,9 +763,14 @@ function section(title, desc, body, footer, extra) {
 // a short choice as a row of buttons (shadcn toggle group): { el, value() }
 function seg(id, options, value) {
 	let cur = String(value);
-	const el = E('div', { 'class': 'vx-seg', 'role': 'radiogroup', 'id': id });
-	const btns = options.map(o => E('button', { 'type': 'button', 'role': 'radio', 'aria-checked': String(String(o[0]) == cur),
-		'click': () => { cur = String(o[0]); btns.forEach((b, i) => b.setAttribute('aria-checked', String(String(options[i][0]) == cur))); } }, [ o[1] ]));
+	const el = E('div', { 'class': 'vx-seg', 'role': 'radiogroup', 'id': id, 'data-value': cur });
+	const btns = options.map(o => E('button', { 'type': 'button', 'role': 'radio', 'data-v': String(o[0]), 'aria-checked': String(String(o[0]) == cur),
+		'click': ev => {
+			cur = String(o[0]); el.dataset.value = cur;
+			btns.forEach((b, i) => b.setAttribute('aria-checked', String(String(options[i][0]) == cur)));
+			// a choice by the owner (not one put back after a redraw) is an unsaved change
+			if (ev && ev.isTrusted && id) { el.dataset.vxDirty = '1'; lastTouch = Date.now(); }
+		} }, [ o[1] ]));
 	btns.forEach(b => el.appendChild(b));
 	return { el, value: () => cur };
 }

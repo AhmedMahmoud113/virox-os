@@ -17,6 +17,7 @@
 //                end {target}                             end both / borrowing of a target
 //                speedtest {id}                           download speed of one line (X3)
 //                reconnect {id}                           the line down and up again (no router restart)
+//                set_shape_down {id, on}                  hold the download just under the line too
 //                modem_login {id, user, password}         the modem's own login, kept to read its line
 //                modem_forget {id}                        remove it
 //                modem_read {id}                          read the modem now (about 5 s)
@@ -269,6 +270,20 @@ const lines = {
 			if (!(l == 1 || l == 2)) return { result: false, error: 'invalid_line' };
 			const c = cursor();
 			c.set('lines', 'main', 'default_line', `${l}`);
+			c.commit('lines');
+			return ok(run('apply'));
+		}
+	},
+
+	// the download held just under the line speed (lines ln_shaper, shape_down): a full download
+	// otherwise fills the queue at the provider and the ping of games jumps (owner 2026-12-01: 600 ms)
+	set_shape_down: {
+		args: { id: 0, on: false },
+		call: function(req) {
+			const id = +req.args.id;
+			if (!(id == 1 || id == 2)) return { result: false, error: 'invalid_line' };
+			const c = cursor();
+			c.set('lines', `line${id}`, 'shape_down', req.args.on ? '1' : '0');
 			c.commit('lines');
 			return ok(run('apply'));
 		}

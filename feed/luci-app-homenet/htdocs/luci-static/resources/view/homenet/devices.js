@@ -57,6 +57,8 @@ return view.extend({
 		const lim = d.limit || d.person_limit;
 		if (lim && lim.up) b.push(hn.badge('bad', _('Usage limit reached')));
 		if (d.kids) b.push(hn.badge('info', _('Kids mode')));
+		if (d.own_dns) b.push(hn.badge('bad', _('Own DNS closed')));
+		if (d.other_net) b.push(hn.badge('bad', _('Address from another network')));
 		if ((d.site_locks || []).length) b.push(hn.badge('info', _('Sites locked')));
 		if (d.speed || d.person_speed) b.push(hn.badge('info', _('Speed limited')));
 		if (d.priority) b.push(hn.badge('ok', _('Priority')));
@@ -182,6 +184,9 @@ return view.extend({
 				sw.disabled = true;
 				(sw.checked ? hn.act(hn.api.unblock(d.id), _('Unblocked.')) : hn.act(hn.api.block(d.id), _('Blocked.'))).then(done);
 			});
+			// a fixed address from another network: no internet, no app, and why (owner 2026-12-01)
+			if (d.other_net) add('overview', E('p', { 'class': 'vx-warn-text', 'role': 'alert' }, [
+				fmt.sentence(_('This device has a fixed address from another network (%s), so it cannot reach the internet or the other devices, and its phone app does not work. In the device\'s own network settings (on its screen or in its program), choose an automatic address (DHCP). Or give it a fixed address in this network: the same first three numbers as the router (%s) and a free last number.'), [ fmt.ltr(d.other_net), fmt.ltr(d.router_ip || '') ]) ]));
 			// first thing in the sheet (owner 2026-12-01, "easier device settings"): on / off and pause
 			add('overview', E('section', { 'class': 'vx-card vx-sheet-internet' }, [
 				E('h3', { 'class': 'vx-card-title' }, [ _('Internet') ]),
@@ -367,6 +372,8 @@ return view.extend({
 		add('sites', E('fieldset', {}, [
 			E('legend', {}, [ _('Kids mode') ]),
 			E('p', { 'class': 'vx-hint' }, [ _('Safe search on Google, Bing and DuckDuckGo, YouTube in restricted mode, adult and kids-blocked sites closed, and the usual ways around the filter closed.') ]),
+			// owner 2026-12-01: an iPhone with AdGuard DNS had no internet in kids mode
+			d && d.own_dns ? E('p', { 'class': 'vx-warn-text', 'role': 'alert' }, [ _('This device uses its own private DNS (for example AdGuard or 1.1.1.1). The filter closes it, so the internet may not work on this device. Remove that setting on the device: on an iPhone in Settings, General, VPN and Device Management, then DNS; or turn off DNS in the app that set it.') ]) : '',
 			d && d.kids_via_person ? E('p', {}, [ _('On through the person.') ]) : E('button', {
 				'class': 'btn ' + (kids ? 'cbi-button' : 'cbi-button-positive'),
 				'click': () => hn.act(hn.api.kidsSet(target, !kids), kids ? _('Kids mode is off.') : _('Kids mode is on.')).then(r => {
@@ -449,7 +456,7 @@ return view.extend({
 			const into = E('select', { 'id': 'vx-m-merge' }, [ E('option', { 'value': '' }, [ _('Choose…') ]) ].concat(
 				others.map(x => E('option', { 'value': x.id }, [ hn.deviceName(x) ]))));
 			const res = (rs.reservations || []).filter(r => (d.macs || []).some(m => m.mac == r.mac))[0];
-			const fip = E('input', { 'id': 'vx-m-ip', 'type': 'text', 'dir': 'ltr', 'value': res ? res.ip : '', 'placeholder': '192.168.1.50' });
+			const fip = E('input', { 'id': 'vx-m-ip', 'type': 'text', 'dir': 'ltr', 'value': res ? res.ip : '', 'placeholder': (d.router_ip || '192.168.1.1').replace(/\.[0-9]+$/, '.50') });
 			// the technical details (MAC, IP) under More, not in the first tab
 			add('more', E('fieldset', {}, [
 				E('legend', {}, [ _('Device details') ]),
@@ -457,7 +464,11 @@ return view.extend({
 					E('dl', { 'class': 'vx-usage' }, [
 						E('dt', {}, [ 'MAC' ]), E('dd', {}, [ fmt.ltr(m.mac) ]),
 						m.ip ? E('dt', {}, [ 'IP' ]) : '', m.ip ? E('dd', {}, [ fmt.ltr(m.ip) ]) : '',
-						m.hostname ? E('dt', {}, [ _('Name', 'Virox') ]) : '', m.hostname ? E('dd', {}, [ E('bdi', { 'dir': 'auto' }, [ m.hostname ]) ]) : ''
+						m.hostname ? E('dt', {}, [ _('Name', 'Virox') ]) : '', m.hostname ? E('dd', {}, [ E('bdi', { 'dir': 'auto' }, [ m.hostname ]) ]) : '',
+						// the name other devices reach it by, which stays when its address changes (owner 2026-12-01:
+						// a label printer server was looked for at an old address)
+						/^[a-z0-9-]+$/i.test(m.hostname || '') ? E('dt', {}, [ _('Address by name') ]) : '',
+						/^[a-z0-9-]+$/i.test(m.hostname || '') ? E('dd', {}, [ fmt.ltr(m.hostname.toLowerCase() + '.lan') ]) : ''
 					])
 				])))
 			]));

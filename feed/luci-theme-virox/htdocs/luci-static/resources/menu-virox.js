@@ -27,6 +27,7 @@ const PARTS = {
 	        [ 'wifi', 'schedule', 'Wi-Fi and lights times' ] ],
 	usage: [ [ 'usage', 'devices', 'By device' ], [ 'usage', 'people', 'By person' ], [ 'usage', 'lines', 'By line' ] ],
 	settings: [ [ 'settings', 'family', 'Family logins' ], [ 'wake', '', 'Computers' ], [ 'settings', 'update', 'Update' ], [ 'settings', 'restart', 'Scheduled restart' ], [ 'settings', 'backup', 'Help and backup' ],
+	            [ 'settings', 'addresses', 'Addresses' ], [ 'settings', 'usb', 'USB disk and printer' ],
 	            [ 'settings', 'display', 'Display and language' ], [ 'settings', 'router', 'Router and sign-out' ] ]
 };
 // parts an access point has not (its internet comes from the main router)

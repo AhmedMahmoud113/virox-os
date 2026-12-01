@@ -8,7 +8,10 @@
 // rail (the Virox pages, then "Advanced settings"; the complete menu has "Simple menu"), menu
 // titles in their own translation context, Latin and number runs in Arabic text isolated
 // (BUILD-PLAN 10a item 2), no online update check. Changes made by tools/vantage-patch.py.
-const VX_SIMPLE = [ 'home', 'devices', 'usage', 'control', 'settings', 'me' ];
+const VX_SIMPLE = [ 'home', 'devices', 'usage', 'control', 'internet', 'wifi', 'settings', 'me' ];
+// owner 2026-11-29 (sitemap-proposed.md): the map is a part of Devices and the computers a part of
+// Settings; their pages open from there and keep the simple menu
+const VX_INNER = [ 'map', 'wake' ];
 function vxMode() { try { return localStorage.getItem('vx-menu') == 'advanced' ? 'advanced' : 'simple'; } catch (e) { return 'simple'; } }
 function vxSetMode(m) { try { localStorage.setItem('vx-menu', m); } catch (e) {} }
 function vxTitle(c) { const t = _(c.title, 'Virox menu'); return t != c.title ? t : _(c.title); }
@@ -993,7 +996,7 @@ return baseclass.extend({
 		{
 			const names = this.cats.map(c => c.name);
 			const simpleExists = VX_SIMPLE.some(n => names.indexOf(n) >= 0);
-			const onVirox = VX_SIMPLE.concat([ 'setup' ]).indexOf(this.dp[1]) >= 0 || this.dp.length < 2;
+			const onVirox = VX_SIMPLE.concat([ 'setup' ], VX_INNER).indexOf(this.dp[1]) >= 0 || this.dp.length < 2;
 			const admin = names.indexOf('home') >= 0;
 			if (simpleExists && onVirox && vxMode() == 'simple') {
 				const more = this.cats.some(c => VX_SIMPLE.indexOf(c.name) < 0);

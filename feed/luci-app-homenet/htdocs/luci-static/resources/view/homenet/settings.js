@@ -241,6 +241,18 @@ return view.extend({
 					_('The upload follows the line by itself and stays just under what it carries, so an upload cannot fill it and games and calls keep a low ping. The download is not held back. Measuring gives the starting figure and uses about 60 MB of the package.'),
 					[ E('span', { 'class': 'vx-hint' }, [ l.shaping && l.measured ? fmt.sentence(_('Upload now: %s'), [ fmt.speed(l.up_now_kbit || l.up_kbit) ]) : _('Not measured'),
 						l.measured_at ? E('br') : '', l.measured_at ? fmt.sentence(_('Last measured %s.'), [ new Date(l.measured_at * 1000).toLocaleDateString() ]) : '' ]), this.tuneBtn(l.id, out) ])),
+				// owner 2026-12-01: the ping jumped to 600 ms while someone downloaded; holding the download
+				// just under the line keeps the queue at the router, where games and calls go first
+				...lines.filter(l => l.shaping).map(l => {
+					const sw = E('input', { 'type': 'checkbox', 'role': 'switch', 'id': 'vx-sd-' + l.id, 'aria-label': _('Hold the download too') });
+					sw.checked = !!l.shape_down;
+					sw.addEventListener('change', () => {
+						sw.disabled = true;
+						hn.act(hn.api.lineShapeDown(l.id, sw.checked), _('Saved.')).then(r => { sw.disabled = false; if (r && r.result === false) sw.checked = !sw.checked; else hn.refresh(1500); });
+					});
+					return hn.row(lines.length > 1 ? fmt.sentence(_('Hold the download too: %s'), [ fmt.name(hn.lineName(l)) ]) : _('Hold the download too'),
+						_('A big download (an update, a film) then no longer raises the ping of games and calls: the router keeps the download just under the speed of the line. The top download speed is about a tenth lower.'), sw);
+				}),
 				out
 			]),
 			gm && gm.installed ? this.gamingCard(gm) : ''

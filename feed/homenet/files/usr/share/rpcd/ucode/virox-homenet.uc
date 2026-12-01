@@ -184,6 +184,27 @@ function lan(c) {
 	return { ip: parts[0], prefix: pfx };
 }
 
+// IPv4 as a number; the same network for a prefix (ucode has no ** or bit shifts on big numbers)
+function ip4n(s) {
+	const p = match(s ?? '', /^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$/);
+	return p ? +p[1] * 16777216 + +p[2] * 65536 + +p[3] * 256 + +p[4] : null;
+}
+function same_net(a, b, pfx) {
+	const x = ip4n(a), y = ip4n(b);
+	if (x == null || y == null) return true;
+	let blk = 1;
+	for (let i = 0; i < 32 - pfx; i++) blk *= 2;
+	return int(x / blk) == int(y / blk);
+}
+// the networks of this router that devices live in (home and guests)
+function home_nets(c) {
+	const out = [ lan(c) ];
+	let g = c.get('network', 'guest', 'ipaddr');
+	if (type(g) == 'array') g = g[0];
+	if (g) { const p = split(g, '/'); push(out, { ip: p[0], prefix: length(p) > 1 ? +p[1] : 24 }); }
+	return out;
+}
+
 function host_macs(s) {
 	let m = s.mac;
 	if (type(m) != 'array') m = split(m ?? '', /\s+/);
@@ -518,6 +539,15 @@ function devices_list() {
 	const nat = {};
 	for (let m in match(sh_out('nft list set inet homenet behind_nat 2>/dev/null; nft list set bridge homenet_ap behind_nat 2>/dev/null'), /([0-9a-f]{2}:){5}[0-9a-f]{2}/g) ?? [])
 		nat[m[0]] = true;
+	// devices in kids mode or with site locks that tried their own encrypted DNS (blocked) lately
+	// owner 2026-12-01: a camera recorder kept its fixed address from the old network
+	// (192.168.1.108) and lost the internet and its phone app; such a device is shown with the fix
+	const nets = home_nets(cursor());
+	const other_net = ms => { for (let m in ms ?? []) if (m.online && m.ip && !length(filter(nets, n => same_net(m.ip, n.ip, n.prefix)))) return m.ip; return null; };
+	const own_dns = {}, mac_dev = {};
+	for (let f in tsv('device-macs.tsv', true)) mac_dev[f[0]] = f[1];
+	for (let m in match(sh_out('nft list set inet homenet doh_seen 2>/dev/null'), /([0-9a-f]{2}:){5}[0-9a-f]{2}/g) ?? [])
+		if (mac_dev[m[0]]) own_dns[mac_dev[m[0]]] = true;
 	// own setting of the device, and the one of its person (both apply)
 	function own(m, id) { return m[id] ?? null; }
 	function via(m, p) { return p ? (m[p] ?? null) : null; }
@@ -527,6 +557,8 @@ function devices_list() {
 			speed: own(sp, f[0]), person_speed: via(sp, f[2]),
 			limit: own(lm, f[0]), person_limit: via(lm, f[2]),
 			kids: !!(kd[f[0]] || (f[2] && kd[f[2]])), kids_via_person: !kd[f[0]] && !!(f[2] && kd[f[2]]),
+			own_dns: !!own_dns[f[0]],
+			other_net: other_net(macs[f[0]]), router_ip: nets[0].ip,
 			priority: !!(pr[f[0]] || (f[2] && pr[f[2]])), priority_via_person: !pr[f[0]] && !!(f[2] && pr[f[2]]),
 			site_locks: map(filter(locks, l => l.target == f[0] || (f[2] && l.target == f[2])), l => l.id),
 			blocked: ctl(f[0], f[2] ?? '', 'block'), paused_until: ctl(f[0], f[2] ?? '', 'pause'),

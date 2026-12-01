@@ -13,7 +13,7 @@ LUCI_DEPENDS:=+luci-base +luci-theme-virox
 PKG_LICENSE:=GPL-3.0-or-later
 PKG_LICENSE_FILES:=LICENSE NOTICE.vantage
 PKG_VERSION:=0.9.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 LUCI_MINIFY_CSS:=0
 
 define Package/luci-theme-virox-vantage/conffiles
