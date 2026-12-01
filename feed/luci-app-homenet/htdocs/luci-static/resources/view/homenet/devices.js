@@ -340,7 +340,7 @@ return view.extend({
 					E('span', { 'class': 'vx-name vx-rows' }, [
 						E('strong', {}, [ s.label ? fmt.name(s.label) : fmt.sentence(_('From %s to %s'), [ fmt.ltr(s.start), fmt.ltr(s.end) ]) ]),
 						E('span', { 'class': 'vx-row-line' }, [ s.label ? fmt.sentence(_('From %s to %s'), [ fmt.ltr(s.start), fmt.ltr(s.end) ]) : '', s.label ? ' · ' : '',
-							s.days.split('').map(i => DAYS[+i]).join('، '), s.active ? [ ' ', hn.badge('warn', _('In force now')) ] : '' ])
+							s.days.split('').map(i => DAYS[+i]).join('، '), s.active ? E('span', {}, [ ' ', hn.badge('warn', _('In force now')) ]) : '' ])
 					]),
 					E('span', { 'class': 'vx-actions' }, [
 						E('button', { 'class': 'btn cbi-button small', 'click': () => hn.act(hn.api.scheduleEnable(s.id, !s.enabled), null).then(list) }, [ s.enabled ? _('Switch off') : _('Switch on') ]),

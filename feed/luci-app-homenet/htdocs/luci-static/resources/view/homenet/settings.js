@@ -731,10 +731,10 @@ return view.extend({
 				E('div', {}, [
 					E('strong', {}, [ fmt.name(a.name || a.id) ]), ' ',
 					hn.badge(a.online ? 'ok' : 'bad', a.online ? _('Online') : _('Offline')),
-					a.updating ? [ ' ', hn.badge('warn', _('Updating')) ] : '',
+					a.updating ? E('span', {}, [ ' ', hn.badge('warn', _('Updating')) ]) : '',
 					E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('Devices connected: %s'), [ fmt.ltr(String(a.clients)) ]) ]),
 					E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('Version: %s'), [ fmt.ltr(a.version || '—') ]),
-						a.version && ap.version && a.version != ap.version ? [ ' ', hn.badge('warn', _('Older than the main router')) ] : '' ]),
+						a.version && ap.version && a.version != ap.version ? E('span', {}, [ ' ', hn.badge('warn', _('Older than the main router')) ]) : '' ]),
 					E('p', { 'class': 'vx-hint' }, [ fmt.sentence(_('Channels now: %s and %s'), [ fmt.ltr(String(a.channels.ch2)), fmt.ltr(String(a.channels.ch5)) ]) ]),
 					this.uplinkLine(a.uplink)
 				]),
@@ -817,7 +817,7 @@ return view.extend({
 				E('ul', { 'class': 'vx-list' }, plan.map(p => E('li', {}, [
 					E('strong', {}, [ name(plan, p.id) ]), ' ',
 					p.known ? fmt.sentence(_('channel %s'), [ fmt.ltr(String(p.ch)) ]) : _('not measured, its channel stays'),
-					p.known && p.old && p.old != p.ch ? [ ' ', E('span', { 'class': 'vx-hint' }, [ fmt.sentence(_('(was %s)'), [ fmt.ltr(String(p.old)) ]) ]) ] : '',
+					p.known && p.old && p.old != p.ch ? E('span', {}, [ ' ', E('span', { 'class': 'vx-hint' }, [ fmt.sentence(_('(was %s)'), [ fmt.ltr(String(p.old)) ]) ]) ]) : '',
 					p.shares_with ? E('span', { 'class': 'vx-hint vx-row-line' }, [ fmt.sentence(_('Shares it with %s, which it hears at %s dBm.'), [ name(plan, p.shares_with), fmt.ltr(String(p.shares_signal)) ]) ])
 						: (p.known ? E('span', { 'class': 'vx-hint vx-row-line' }, [ _('No other unit that it hears is on this channel.') ]) : '')
 				]))),
@@ -841,7 +841,7 @@ return view.extend({
 		const word = { excellent: _('Excellent'), good: _('Good'), weak: _('Weak', 'Virox') }[u.label] || '';
 		return E('p', { 'class': 'vx-hint' }, [
 			fmt.sentence(u.kind == 'repeat' ? _('Link: repeating another router, signal %s') : _('Link: wireless, signal %s'), [ word ]),
-			u.label == 'weak' ? [ ' ', hn.badge('warn', _('Move it closer to the main router or to another access point.')) ] : ''
+			u.label == 'weak' ? E('span', {}, [ ' ', hn.badge('warn', _('Move it closer to the main router or to another access point.')) ]) : ''
 		]);
 	},
 
