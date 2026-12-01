@@ -117,8 +117,10 @@ gh_fetch() { # <url> <file>
 		uclient-fetch -q -T 60 -O "$list" "https://api.github.com/repos/$repo/releases/tags/$tag" 2>/dev/null || { rm -f "$list"; : > "$DIR/api-refused"; return 1; }
 	fi
 	u="$(jsonfilter -i "$list" -e "@.assets[@.name=\"$name\"].url" 2>/dev/null | head -n 1)"
-	[ -n "$u" ] || return 1
-	uclient-fetch -q -T 60 --header='Accept: application/octet-stream' -O "$2" "$u" 2>/dev/null && [ -s "$2" ] && { rm -f "$DIR/api-refused"; return 0; }
+	[ -n "$u" ] && uclient-fetch -q -T 60 --header='Accept: application/octet-stream' -O "$2" "$u" 2>/dev/null && [ -s "$2" ] && { rm -f "$DIR/api-refused"; return 0; }
+	# a list kept from before a new publish names files that are gone (2026-12-02: rc4.11 published
+	# while a list of 10 minutes before was kept): the list once more, fresh, before giving up
+	if [ -z "${GH_FRESH:-}" ]; then rm -f "$list"; GH_FRESH=1 gh_fetch "$1" "$2"; return $?; fi
 	: > "$DIR/api-refused"; return 1
 }
 fetch() {
@@ -134,7 +136,7 @@ newer() {
 	awk -v a="$1" -v b="$2" '
 		function split_v(v, p,   r, f, n, i, q) { r = 99999; f = 0
 			if (match(v, /-rc[0-9]+(\.[0-9]+)?$/)) { q = substr(v, RSTART + 3); v = substr(v, 1, RSTART - 1)
-				r = q + 0; if (index(q, ".")) f = substr(q, index(q, ".") + 1) + 0 }
+				r = int(q); if (index(q, ".")) f = substr(q, index(q, ".") + 1) + 0 }
 			n = split(v, p, "."); for (i = n + 1; i <= 4; i++) p[i] = 0; p[5] = r; p[6] = f; return n }
 		BEGIN { split_v(a, x); split_v(b, y); for (i = 1; i <= 6; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 1 }'
 }
